@@ -2,7 +2,7 @@ globalThis.process=process;require('/w/js/quick_write_x11_keys.js');
 const {execFileSync,spawnSync,spawn}=require('child_process');const K=globalThis.__cdbXKeys;let ev=[];K.listen((r,w)=>ev.push(r+':'+w));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));let bad=0;
 const eq=(l,a,b)=>{a=JSON.stringify(a);b=JSON.stringify(b);if(a!==b)bad=1;console.log((a===b?'PASS ':'FAIL ')+l+(a===b?'':' got '+a+' want '+b))};
-const keys=async(...a)=>{ev=[];execFileSync('python3',['/w/.github/quick-write-e2e/xt.py',...a]);await sleep(150);return ev};
+const keys=async(...a)=>{ev=[];await new Promise(r=>spawn('python3',['/w/.github/quick-write-e2e/xt.py',...a]).on('exit',r));await sleep(150);return ev};
 (async()=>{
  eq('take',await K.take('dictate','Ctrl+Space'),'');eq('take talk',await K.take('talk','Ctrl+Shift+Space'),'');eq('F9',await K.take('card','F9'),'');
  eq('hold',await keys('+37','+65','w300','-65','-37'),['dictate:down','dictate:up']);
