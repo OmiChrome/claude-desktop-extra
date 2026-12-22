@@ -19,7 +19,7 @@ jobs:
       - name: The adapter with upstream's real controller
         if: always()
         run: |
-          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 deb | tail -1); dpkg-deb -x "$DEB" tmp/extract
+          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 deb | tail -1); mkdir -p tmp/extract; dpkg-deb -x "$DEB" tmp/extract
           npx -y @electron/asar extract tmp/extract/usr/lib/claude-desktop/resources/app.asar tmp/app.asar.contents
           node scripts/tests/linux/test-quick-write-adapter.mjs | tee a.log | grep -E 'FAIL|SKIP|own key|checks'; tail -1 a.log | grep -q ' 0 failed'
       - if: always()
@@ -76,6 +76,8 @@ jobs:
           - { sc: own, want: '"outcome":"copied"' }
           - { sc: own-escape, want: '"outcome":"cancelled"' }
           - { sc: own-talk, want: 'hold tell false|hold talk up' }
+          - { sc: own-stray, want: 'hold dictate up' }
+          - { sc: own-off, want: 'no backend|not starting|NOT STARTED' }
           - { sc: own-live, want: '"outcome":"copied"' }
     steps:
       - run: pacman -Syu --noconfirm kwin xorg-xwayland wl-clipboard gtk3 python-gobject nodejs npm nss alsa-lib konsole kwrite spectacle ttf-dejavu mesa libpipewire dbus at-spi2-core

@@ -27,13 +27,14 @@ for SC in dictate twice escape konsole shortcut; do
 done
 grep -q "FINAL 'Hello from Quick Write'" $OUT/dictate-patched.log || { echo "patched engine did not type on X11"; bad=1; }
 # keys of the user's own: Xorg, openbox, a hardware keyboard, the real native module
-for SC in own own-escape own-talk own-live own-stray; do
+for SC in own own-late own-escape own-talk own-live own-stray; do
   export SC ENG=patched; H=$(mktemp -d /tmp/h.XXXX); mkdir $H/run; chown -R t $H; chmod 700 $H/run
   runuser -u t -- env HOME=$H XDG_RUNTIME_DIR=$H/run timeout 40 dbus-run-session -- bash $D/x11-case.sh 2>/dev/null; rm -f $OUT/clip
   echo "== $SC"; cat $OUT/$SC-patched.log | cut -c1-240
 done
 want() { grep -qE -- "$2" $OUT/$1-patched.log || { echo "MISSING $1: $2"; bad=1; }; }
 want own "FINAL 'Hello from Quick Write Hello from Quick Write'"; want own 'clip: users old clipboard'
+want own-late "FINAL 'Hello from Quick Write'"
 want own-escape '"outcome":"cancelled"'; want own-escape "FINAL 'Hello from Quick Write'"
 want own-talk 'hold tell true'; want own-talk 'hold tell false'; want own-talk "FINAL 'Hello from Quick Write'"
 want own-live "setKey dictate=F9 -> ..$"; want own-live "FINAL 'Hello from Quick Write'"

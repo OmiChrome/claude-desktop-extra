@@ -14,6 +14,7 @@ case $SC in
   own-escape) field; export QWKEYS='{"dictate":"Ctrl+Space"}'; K="+29 +57 wait:1.2 +1 -1 wait:0.5 -57 -29 wait:0.3 +29 +57 wait:1.7 -57 -29";;
   own-talk) field; export QWKEYS='{"talk":"Ctrl+Shift+Space"}'; K="+29 +42 +57 wait:0.8 -57 -42 -29 wait:0.5 97:1.7";;
   own-live) field; export SETKEY='[["dictate","F9"]]'; K="97:1.2 wait:0.4 67:1.7";;
+  own-off) field; export CDB_QUICK_WRITE_WAYLAND=0 QWKEYS='{"dictate":"Ctrl+Space"}'; K="+29 +57 wait:1.2 -57 -29";;
   own-stray) field; export QWKEYS='{"dictate":"Ctrl+Space"}'; K="+29 +57 wait:0.2 +46 -46 wait:1.2 -57 -29";;
 esac
 (sleep 2.5; python3 fakekey.py $K) &

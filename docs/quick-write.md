@@ -10,7 +10,7 @@ Turn it on in **Settings -> Desktop app -> Quick write -> Dictate anywhere**. It
 | Speak ("Write for me") | hold Right Ctrl + Right Shift | a spoken request, which can rewrite the selected text |
 | Type ("Write for me") | hold Right Alt | a small card for a typed request |
 
-The keys are chosen in the same settings section, as on X11.
+The keys are chosen in the same settings section, as on X11. On X11 and KDE Plasma you can also use [your own](#your-own-keys).
 
 ## Your own keys
 
@@ -20,11 +20,11 @@ Right Ctrl is hard to reach with one hand. On X11 and on KDE Plasma every mode c
 - Or pick **Press your own...** and press the keys. A key needs Ctrl, Alt or Meta with it; F1 to F24, Pause, Scroll Lock and Menu also work alone.
 - **Key from the list** goes back to Anthropic's key. **Off** in Anthropic's list turns the mode off, your own key included.
 
-Hold the key while you speak, as before. While Quick write is on, the key belongs to Claude and does nothing else in your apps. A key that another program already uses is refused; on KDE the message names the program. Ctrl + A, C, V, X and Z cannot be used.
+Hold the keys while you speak, then let go of all of them. While Quick write is on, the combination belongs to Claude and does nothing else in your apps. One that another program already uses is refused and your old key stays; on KDE the message names the program. Ctrl + A, C, V, X and Z cannot be used.
 
 Esc cancels a dictation. On X11 any other key does too.
 
-On sway and Hyprland the keys are Anthropic's for now.
+On sway and Hyprland the keys are Anthropic's for now. With `CDB_QUICK_WRITE_WAYLAND=0` there are none on KDE either.
 
 The choice is saved as `quickWriteKeys` in `claude-desktop-extra.json`, for example `{ "dictate": "Ctrl+Space", "talk": "Ctrl+Shift+Space" }`. In the `.jsonc` it wins and locks the lists.
 
@@ -47,12 +47,12 @@ An XWayland window inside a Wayland session does not change this: the session co
 
 | | sway | Hyprland | KDE Plasma |
 |---|---|---|---|
-| Hold keys | temporary sway key bindings | temporary Hyprland key bindings | KDE passes Ctrl, Shift and Alt to X11 apps; Claude only listens |
+| Hold keys | temporary sway key bindings | temporary Hyprland key bindings | KDE passes Ctrl, Shift and Alt to X11 apps; Claude only listens. A key of your own is a KDE shortcut |
 | Typing the text | clipboard plus Ctrl+V | clipboard plus Ctrl+V | clipboard plus Ctrl+V, after one consent in KDE |
 | Listening bar | placed by window rules, does not take focus | placed by window rules, does not take focus | placed by a small KWin script, does not take focus |
 | Field check | accessibility interface | accessibility interface | accessibility interface |
 
-Your own key bindings and settings files are not edited, and a key you already bound in your sway or Hyprland configuration is left to you. The keys you hold still reach the app under them: Right Ctrl + C still copies. The bindings and window rules exist only while Quick write runs, apart from the leftovers listed under the limits.
+Your own key bindings and settings files are not edited, and a key you already bound in your sway or Hyprland configuration is left to you. The keys you hold still reach the app under them: Right Ctrl + C still copies. The exception is [a key of your own](#your-own-keys): KDE and the X server keep it from the app, and give it back when Quick write stops or Claude ends, also after a crash. The bindings and window rules exist only while Quick write runs, apart from the leftovers listed under the limits.
 
 After a dictation is pasted, your previous clipboard content is restored.
 
@@ -129,7 +129,8 @@ The limits on sway are in [Quick write on sway](#quick-write-on-sway).
 
 - The bar is not visible above a fullscreen window.
 - With KDE's default setting, typing a letter cancels the hold with Right Ctrl, but not with Right Shift, and with Right Alt only if that key is not AltGr. Claude does not change this to "all keys", because that would show every keystroke to every X11 app.
-- If KDE is set to pass no keys to X11 apps, there is no hold key. See the setup steps.
+- If KDE is set to pass no keys to X11 apps, there is no hold key, your own included. See the setup steps.
+- Esc cannot cancel a dictation while another program has it as a KDE shortcut. The log names the program.
 - KDE's accessibility support is on while Quick write runs.
 
 ## Quick write on sway
@@ -159,4 +160,5 @@ Start Claude with `CDB_QUICK_WRITE_WAYLAND=0`. Quick write is then not offered o
 1. Run `claude-desktop --diagnose` and read the **Quick write** section.
 2. If the panel says that the helper failed, turn **Dictate anywhere** off and on again. If it says that the keys cannot be set right now, Claude tries again when you open the settings, or at once with **Check again**.
 3. Look for `[quick-write]` lines in `claude-patches.log`, in `~/.config/Claude/logs/`. With a named profile or a third-party deployment the folder is `Claude-<name>` or `Claude-3p`.
-4. If the text is copied instead of typed, check the list above. Restart the target app, so that it notices the accessibility switch.
+4. If the text is copied instead of typed, check the list above. Restart the target app, so that it notices the accessibility switch. If it worked before in the same app, another program may have turned the switch off: turn **Dictate anywhere** off and on again.
+5. If your own key is refused, remove it in the other program or in your desktop's keyboard shortcuts (KDE: **System Settings -> Shortcuts**), then pick it again.

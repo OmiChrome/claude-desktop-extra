@@ -8,6 +8,9 @@ const keys=async(...a)=>{ev=[];execFileSync('python3',['/w/.github/quick-write-e
  eq('hold',await keys('+37','+65','w300','-65','-37'),['dictate:down','dictate:up']);
  eq('modifier first up',await keys('+37','+65','w300','-37','w100','-65'),['dictate:down','dictate:up']);
  eq('long hold with repeat',await keys('+37','+65','w1500','-65','-37'),['dictate:down','dictate:up']);
+ eq('not up before the modifier is',await keys('+37','+65','w200','-65','w400'),['dictate:down']);eq('... then up',await keys('-37'),['dictate:up']);
+ eq('pressed again with the modifier down',await keys('+37','+65','w100','-65','w100','+65','w100','-65','-37'),['dictate:down','dictate:up','dictate:down','dictate:up']);
+ await keys('+37','+65','w100','-65');await sleep(2100);eq('a stuck modifier does not hold forever',ev,['dictate:down','dictate:up']);await keys('-37');
  eq('talk',await keys('+37','+50','+65','w200','-65','-50','-37'),['talk:down','talk:up']);
  eq('bare space not ours',await keys('+65','-65'),[]);
  eq('ctrl+alt+space not ours',await keys('+37','+64','+65','-65','-64','-37'),[]);

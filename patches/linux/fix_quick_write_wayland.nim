@@ -234,8 +234,8 @@ proc apply*(input: string): string =
       same("A init gate (native local)", g[5], g[9])
       let wayland = g[0] & "." & g[1] & "()"
       let native = g[0] & "." & g[7] & "()"
-      "let " & LOCAL & "=globalThis.__cdbQuickWrite.native(" & native & ");if(" &
-        wayland & "&&!" & LOCAL & "){" & g[0] & "." & g[3] & ".info(" & g[4] &
+      "let " & LOCAL & "=globalThis.__cdbQuickWrite.native(" & native & ");if(" & wayland &
+        "&&!" & LOCAL & "){" & g[0] & "." & g[3] & ".info(" & g[4] &
         "[sableOtter] Wayland session; not starting" & g[4] & ");return}let " & g[5] &
         "=" & LOCAL & "||" & native & "," & g[8] & "=" & g[9] & "?.sableOtterPaste;",
   )

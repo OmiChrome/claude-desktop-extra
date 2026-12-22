@@ -15,6 +15,7 @@
 
   var TIMEOUT = 2000;
   var SHIFT = 1, LOCK = 2, CTRL = 4, ALT = 8, NUM = 16, META = 64, MOD5 = 128;
+  var ANY_MOD = SHIFT | CTRL | ALT | META, LIFT = 2000;
   var MODS = { Ctrl: CTRL, Alt: ALT, Shift: SHIFT, Meta: META };
   // Num Lock, Caps Lock and, on some keyboards, the second layout are modifiers to
   // a grab: one grab for each state.
@@ -130,7 +131,7 @@
   };
   function req(op, arg, size) { var b = Buffer.alloc(size); b[0] = op; b[1] = arg; return b; }
 
-  var x = null, opening = null, map = [], have = {}, held = "", changed = null, onKey = null;
+  var x = null, opening = null, map = [], have = {}, held = "", lifting = false, changed = null, onKey = null;
   function code(key) {
     var want = keysym(key), found = 0;
     // The first column first: the key that gives this symbol without a modifier.
@@ -153,7 +154,18 @@
       try { await c.connect(); x = c; await readMap(); } catch (e) { x = null; c.end(); throw e; } finally { opening = null; }
     })();
   }
-  function letUp() { var role = held; held = ""; if (role) onKey(role, "up"); }
+  function letUp() { var role = held; held = ""; lifting = false; if (role) onKey(role, "up"); }
+  // The key is up. Quick write pastes with Ctrl+V soon after it hears that, and a
+  // Meta or Alt still down would make another shortcut of it: wait for them.
+  function lift(role, until) {
+    var b = req(38, 0, 8); // QueryPointer
+    b.writeUInt32LE(x.roots[0], 4);
+    x.ask(b).then(function (r) {
+      if (!lifting || held !== role) return;
+      if (r.readUInt16LE(24) & ANY_MOD && Date.now() < until) setTimeout(function () { if (x && lifting && held === role) lift(role, until); }, 30);
+      else letUp();
+    }, letUp);
+  }
   function event(type, m) {
     var key = m[1];
     if (type === 34) { // MappingNotify: another layout, the key may be elsewhere
@@ -162,17 +174,18 @@
       changed = setTimeout(remap, 200);
       return;
     }
+    if (type === 2 && lifting) letUp();
     if (type === 2 && held && have[held] && key !== have[held].code) {
       // While our key is down every key comes here.
       var syms = map[key - x.minKey] || [];
       if (syms[0] === ESCAPE) onKey(held, "escape"); else if (!modifierSym(syms[0])) onKey(held, "stray");
     } else if (type === 2 && !held) {
-      var state = m.readUInt16LE(28) & (SHIFT | CTRL | ALT | META);
+      var state = m.readUInt16LE(28) & ANY_MOD;
       held = Object.keys(have).filter(function (r) { return have[r].code === key && have[r].mods === state; })[0] || "";
       if (held) onKey(held, "down");
-    } else if (type === 3 && held && have[held] && key === have[held].code) {
+    } else if (type === 3 && !lifting && held && have[held] && key === have[held].code) {
       // A repeating key sends releases too: is it really up?
-      x.ask(req(44, 0, 4)).then(function (r) { if (!(r[8 + (key >> 3)] & 1 << (key & 7))) letUp(); }, letUp);
+      x.ask(req(44, 0, 4)).then(function (r) { if (held && !lifting && !(r[8 + (key >> 3)] & 1 << (key & 7))) { lifting = true; lift(held, Date.now() + LIFT); } }, letUp);
     }
   }
   async function remap() {
