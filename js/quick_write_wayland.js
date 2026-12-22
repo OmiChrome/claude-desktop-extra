@@ -210,7 +210,7 @@
     return code + (QT_KEYS[key] || key.charCodeAt(0));
   }
   var G = { bus: null, have: {}, tail: Promise.resolve(), guard: null };
-  function ownKeys() { return isWayland() ? backend().name === "kwin-portal-bridge" && !!globalThis.__cdbKdeGsRebind : !!S.real && !!globalThis.__cdbXKeys; }
+  function ownKeys() { return isWayland() ? backend().name === "kwin-portal-bridge" && !!globalThis.__cdbKdeGsRebind : !!globalThis.__cdbXKeys; }
   function loadKeys() {
     S.custom = {};
     if (!ownKeys()) return;
@@ -1036,6 +1036,7 @@
   // can stand in for one of upstream's. Without such a key they change nothing.
   function nativeX11(real) {
     S.real = real;
+    loadKeys();
     globalThis.__cdbXKeys.listen(function (role, what) {
       if (what === "down" || what === "up") { onHold({ key: role, down: what === "down" }); return; }
       stray();

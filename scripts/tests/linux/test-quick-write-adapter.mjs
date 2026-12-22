@@ -910,8 +910,10 @@ async function main() {
     // X11: claude-native keeps everything but the role that has an own key.
     const x11 = async (saved = {}, taken = "") => {
       const X = { have: {}, on: null };
+      let early;
       const w = await world({ start: false, env: { XDG_SESSION_TYPE: "x11" }, globals: { __cdbQuickWriteKeys: () => saved, __cdbXKeys: { listen: (f) => { X.on = f; }, take: async (r, t) => { if (t === taken) return t + " is already used by another program"; X.have[r] = t; return ""; }, give: async (r) => { delete X.have[r]; } } } });
-      w.X = X; w.a = w.qw.native(w.native); w.keyCalls = () => w.real.filter((c) => c[0] === "sableOtterSetKeys").map((c) => c.slice(1)).pop();
+      early = w.qw.status().keys;
+      w.X = X; w.a = w.qw.native(w.native); w.shown = [early, w.qw.status().keys]; w.keyCalls = () => w.real.filter((c) => c[0] === "sableOtterSetKeys").map((c) => c.slice(1)).pop();
       w.events = []; w.a.sableOtterStart((e) => w.events.push(e)); w.a.sableOtterSetKeys("right-control+right-shift", "right-option", "right-control"); await sleep(5);
       return w;
     };
@@ -926,6 +928,7 @@ async function main() {
     w.a.sableOtterStop(); w.events.length = 0; w.X.on("dictate", "down");
     eq("... stopped: nothing is reported", [w.events, w.real.at(-1)[0]], [[], "sableOtterStop"]);
     w = await x11({ dictate: "Alt+Space" }, "Alt+Space");
+    eq("X11: Settings has the key lists before Quick write starts, and the saved key while it is off", w.shown, [{}, { dictate: "Alt+Space" }]);
     eq("X11: a saved key that is taken is said", w.qw.status().refused, { dictate: "Alt+Space is already used by another program" });
     eq("... another one replaces it", [await w.qw.setKey("dictate", "F8"), w.qw.status().refused, w.X.have], ["", {}, { dictate: "F8" }]);
   });

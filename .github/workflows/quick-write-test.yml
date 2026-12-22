@@ -122,4 +122,4 @@ jobs:
     steps:
       - run: pacman -Syu --noconfirm nim nimble git >/dev/null
       - uses: actions/checkout@v7
-      - run: nimble install -y nph >/dev/null && ~/.nimble/bin/nph --check patches/linux/fix_quick_write_wayland.nim
+      - run: nimble install -y nph >/dev/null && cp patches/linux/fix_quick_write_wayland.nim /tmp/a.nim && ~/.nimble/bin/nph /tmp/a.nim && diff patches/linux/fix_quick_write_wayland.nim /tmp/a.nim
