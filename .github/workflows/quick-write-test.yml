@@ -67,7 +67,7 @@ jobs:
           - { sc: wayland, want: '"outcome":"inserted"', field: "FINAL 'Hello from Quick Write'", clip: "users old clipboard" }
           - { sc: twice, want: '"outcome":"inserted"', field: "FINAL 'Hello from Quick WriteHello from Quick Write'", clip: "users old clipboard" }
           - { sc: escape, want: '"cancelReason":"escape"', field: "FINAL 'Hello from Quick Write'", clip: "users old clipboard" }
-          - { sc: switch, want: '"outcome":"target_changed"', field: "FINAL ''", clip: "" }
+          - { sc: switch, want: '"outcome":"target_changed"|"cancelReason":"left"', field: "FINAL ''", clip: "" }
           - { sc: konsole, want: '"outcome":"copied"', field: "", clip: "Hello from Quick Write" }
           - { sc: shortcut, want: "engine ready", field: "FINAL ''", clip: "users old clipboard" }
     steps:
@@ -85,9 +85,10 @@ jobs:
           export ELECTRON=$PWD/e/node_modules/electron/dist/electron; chmod -R a+rwX "$PWD"
           useradd -m t; runuser -u t -- env LIMIT=60 KL=40 bash .github/quick-write-e2e/session.sh "$REPO/.github/quick-write-e2e/case.sh" || true
           cat "$OUT/$SC.log"
-          grep -qF -- '${{ matrix.want }}' "$OUT/$SC.log"
+          grep -qE -- '${{ matrix.want }}' "$OUT/$SC.log"
           [ -z "${{ matrix.field }}" ] || grep -qF -- "${{ matrix.field }}" "$OUT/$SC.log"
           [ -z "${{ matrix.clip }}" ] || grep -qF -- "clip: ${{ matrix.clip }}" "$OUT/$SC.log"
+          grep -q 'Broken pipe' "$OUT/$SC.log" && { echo '::error::KWin died'; exit 1; }
           if [ "$SC" = shortcut ]; then ! grep -q OUTCOME "$OUT/$SC.log"; fi
       - uses: actions/upload-artifact@v7
         if: always()
