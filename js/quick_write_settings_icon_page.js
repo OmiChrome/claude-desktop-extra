@@ -22,8 +22,12 @@
  *                 (keys set in the desktop's dialog) or whose key was refused;
  *                 tooltip on hover and focus, a click opens the panel.
  *
- * On X11, where our adapter does not serve the session, or where the section is
- * absent: nothing.
+ *   key picker    left of each key dropdown, only where the adapter can take
+ *                 any key (view.keys, KDE Plasma and X11): two suggestions, or press
+ *                 your own. A key chosen here is used instead of upstream's.
+ *
+ * On X11 only the key picker is drawn. Where our adapter does not serve the
+ * session, or where the section is absent: nothing.
  * No upstream node is changed, hidden or moved; ours are extra children.
  * All sentences come from main (__cdbEx_qwView in js/extra_settings_main.js)
  * and are written with textContent. A command is shown and copied only; "Run"
@@ -49,7 +53,7 @@
   var HEADER = "[data-settings-group-header]";
   var ROW = "[data-settings-row]";
   var CONTROL = "[data-settings-control]";
-  var OURS = ".cdb-qw-mark,.cdb-qw-panel,.cdb-qw-tip";
+  var OURS = ".cdb-qw-mark,.cdb-qw-panel,.cdb-qw-tip,.cdb-qw-pick";
   var PREF = { sableOtterDictateHold: "dictate", sableOtterTalkHold: "talk", sableOtterCardHold: "card" };
   var ROLES = ["dictate", "talk", "card"];
   var ROLE_NAMES = { dictate: "Dictate", talk: "Speak", card: "Type" };
@@ -155,7 +159,7 @@
 
   // An outcome line is for the moment: reopening starts clean.
   function close() { open = false; result = ""; failedStep = null; }
-  function active() { return !!view && view.ok === true && view.icon === true; }
+  function active() { return !!view && view.ok === true && (view.icon === true || !!view.keys); }
 
   // ---- tooltip ---------------------------------------------------------------
   var tip = null, tipFor = null, quietFocus = false;
@@ -224,6 +228,108 @@
       if (first) host.insertBefore(b, host.firstChild); else host.appendChild(b);
     }
     return b;
+  }
+
+  // ---- own keys ----------------------------------------------------------------
+  var PRESETS = { dictate: ["Ctrl+Space", "Meta+Space"], talk: ["Ctrl+Shift+Space", "Meta+Shift+Space"], card: ["Meta+Alt+Space"] };
+  var NAMES = { ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up", ArrowDown: "Down", ContextMenu: "Menu" };
+  var picks = {};        // role -> {box, sig, say}
+  var recording = null;  // {role, stop}
+  function pretty(k) { return k.split("+").join(" + "); }
+  function modsOf(ev) {
+    return [ev.ctrlKey && "Ctrl", ev.altKey && "Alt", ev.shiftKey && "Shift", ev.metaKey && "Meta"].filter(Boolean);
+  }
+  // The key of an event as main names it, "" for a modifier alone. A letter goes
+  // by the layout (ev.key), as KDE's own shortcuts do.
+  function keyOf(ev) {
+    if (/^(Control|Alt|Shift|Meta|AltGraph|OS|Super|Hyper|CapsLock|Dead|Process|Unidentified)$/.test(ev.key)) return "";
+    // A layout without Latin letters: the letter at that place on the key.
+    var latin = /^Key([A-Z])$/.exec(ev.code || "");
+    if (latin && ev.key.length === 1 && ev.key.charCodeAt(0) > 127) return latin[1];
+    return ev.key === " " ? "Space" : ev.key.length === 1 ? ev.key.toUpperCase() : NAMES[ev.key] || ev.key;
+  }
+  function stopRecording() {
+    if (!recording) return;
+    var r = recording;
+    recording = null;
+    window.removeEventListener("keydown", r.down, true);
+    window.removeEventListener("keyup", r.up, true);
+  }
+  function saveKey(role, key) {
+    var p = picks[role];
+    p.say = "";
+    p.busy = true;
+    drawPick(role);
+    Promise.resolve().then(function () { return api.quickWriteSetKey(role, key); }).then(function (r) {
+      p.busy = false;
+      if (r && r.ok === true) view = r; else p.say = (r && r.error) || "This did not work. Try again.";
+      safeApply();
+    }, function () { p.busy = false; p.say = "This did not work. Try again."; safeApply(); });
+  }
+  function record(role) {
+    stopRecording();
+    picks[role].say = "";
+    function done() { stopRecording(); drawPick(role); }
+    recording = { role: role, up: function (ev) { ev.preventDefault(); ev.stopImmediatePropagation(); if (recording) recording.show(modsOf(ev)); },
+      down: function (ev) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        var mods = modsOf(ev), key = keyOf(ev);
+        if (ev.key === "Escape") { done(); return; }
+        if (!key) { recording.show(mods); return; }
+        if (ev.repeat) return;
+        stopRecording();
+        saveKey(role, mods.concat(key).join("+"));
+      }, stop: done };
+    window.addEventListener("keydown", recording.down, true);
+    window.addEventListener("keyup", recording.up, true);
+    drawPick(role);
+  }
+  function drawPick(role) {
+    var p = picks[role], now = (view && view.keys && view.keys[role]) || "";
+    var say = p.say || (view && view.keyNotes && view.keyNotes[role]) || "";
+    var rec = !!recording && recording.role === role;
+    var sig = JSON.stringify([now, rec, p.busy, say]);
+    if (p.sig === sig) return;
+    p.sig = sig;
+    var had = p.box.contains(document.activeElement);
+    p.box.textContent = "";
+    p.box.classList.toggle("cdb-qw-own", !!now);
+    var main;
+    if (rec) {
+      main = el("button", "cdb-qw-btn", "Press your keys...");
+      main.type = "button";
+      main.addEventListener("blur", function () { if (recording && recording.role === role) recording.stop(); });
+      recording.show = function (mods) { main.textContent = mods.length ? pretty(mods.join("+")) + " + ..." : "Press your keys..."; };
+    } else {
+      main = el("select", "cdb-qw-select");
+      main.setAttribute("aria-label", "Extra: your own " + ROLE_NAMES[role] + " key");
+      var list = PRESETS[role].slice();
+      if (now && list.indexOf(now) < 0) list.unshift(now);
+      [["", "Key from the list"]].concat(list.map(function (k) { return [k, pretty(k)]; }), [["press", "Press your own..."]]).forEach(function (o) {
+        var opt = el("option", "", o[1]);
+        opt.value = o[0];
+        main.appendChild(opt);
+      });
+      main.value = now;
+      main.disabled = !!p.busy;
+      main.addEventListener("change", function () { if (main.value === "press") record(role); else saveKey(role, main.value); });
+    }
+    p.box.appendChild(main);
+    if (say || rec) p.box.appendChild(el("span", "cdb-qw-say", rec ? "Esc cancels" : say)).setAttribute("role", "status");
+    if (rec || had) main.focus({ preventScroll: true });
+  }
+  function setPick(role, host) {
+    var p = picks[role];
+    if (!host) {
+      if (recording && recording.role === role) stopRecording();
+      if (p) { p.box.remove(); delete picks[role]; }
+      return;
+    }
+    if (!p) p = picks[role] = { box: el("span", "cdb-qw-pick"), sig: "", say: "", busy: false };
+    var first = marks[role] && marks[role].parentNode === host ? marks[role].nextSibling : host.firstChild;
+    if (p.box.parentNode !== host) host.insertBefore(p.box, first);
+    drawPick(role);
   }
 
   // ---- panel -----------------------------------------------------------------
@@ -387,6 +493,7 @@
   // ---- drawing ---------------------------------------------------------------
   function removeAll() {
     ["head"].concat(ROLES).forEach(function (k) { setMark(k, null); });
+    ROLES.forEach(function (role) { setPick(role, null); });
     if (panel) panel.remove();
     hideTip();
   }
@@ -398,23 +505,7 @@
     panelSig = "";
   }
 
-  function apply() {
-    var title = document.querySelector(TITLE) ? findTitle() : null;
-    var sec = title && title.closest("section");
-    if (!sec) {
-      reset();
-      // Quick write runs, so upstream shows its section on this page.
-      if (view && view.running && document.getElementById("general-desktop")) {
-        if (!missing) missing = setTimeout(function () {
-          missing = null;
-          if (document.getElementById("general-desktop") && !findTitle()) warn("section");
-        }, MISSING_MS);
-      }
-      return;
-    }
-    if (!poll) { poll = setInterval(read, POLL_MS); read(); }
-    if (!active()) { removeAll(); return; }
-
+  function drawHead(title, sec) {
     // The row that holds the title and the "Beta" pill; a bare title otherwise.
     var next = title.nextElementSibling;
     while (next && next.matches(OURS)) next = next.nextElementSibling;
@@ -439,16 +530,38 @@
       if (panel) panel.remove();
       head.removeAttribute("aria-controls");
     }
+  }
+
+  function apply() {
+    var title = document.querySelector(TITLE) ? findTitle() : null;
+    var sec = title && title.closest("section");
+    if (!sec) {
+      reset();
+      // Quick write runs, so upstream shows its section on this page.
+      if (view && view.running && document.getElementById("general-desktop")) {
+        if (!missing) missing = setTimeout(function () {
+          missing = null;
+          if (document.getElementById("general-desktop") && !findTitle()) warn("section");
+        }, MISSING_MS);
+      }
+      return;
+    }
+    if (!poll) { poll = setInterval(read, POLL_MS); read(); }
+    if (!active()) { removeAll(); return; }
+
+    if (view.icon === true) drawHead(title, sec);
+    else { setMark("head", null); if (panel) panel.remove(); }
 
     var wanted = view.marks && typeof view.marks === "object" ? view.marks : {};
     var rows = findRows(sec);
     ROLES.forEach(function (role) {
       var text = typeof wanted[role] === "string" ? wanted[role] : "";
       var row = rows[role];
-      var host = text && row ? row.querySelector(CONTROL) : null;
+      var control = row ? row.querySelector(CONTROL) : null, host = text ? control : null;
       if (text && !row && groupOf(sec, role)) warn("row-" + role);
       if (text && row && !host) warn("control-" + role);
       setMark(role, host, true, text, "Extra: note on the " + ROLE_NAMES[role] + " key");
+      setPick(role, view.keys && typeof api.quickWriteSetKey === "function" ? control : null);
     });
   }
   function safeApply() {

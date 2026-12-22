@@ -2883,9 +2883,21 @@
     var q = globalThis.__cdbQuickWrite;
     var canRun = !!q && typeof q.runSetup === "function";
     var v = { ok: true, state: "unknown", icon: false, running: false, desktop: "", attention: "", intro: "", setup: [], recheck: false,
-      problems: [], help: [], lines: [], marks: {} };
+      problems: [], help: [], lines: [], marks: {}, keys: null, keyNotes: {} };
     st = __cdbEx_qwObj(st);
     if (!st) { v.state = "absent"; return v; }
+    // null: this desktop has no own keys; "" for a role: upstream's key.
+    var own = __cdbEx_qwObj(st.keys);
+    if (own) {
+      v.keys = {};
+      Object.keys(__cdbEx_QW_ROLES).forEach(function (role) {
+        v.keys[role] = __cdbEx_qwText(own[role]);
+        if (!v.keys[role]) return;
+        var no = __cdbEx_qwText((__cdbEx_qwObj(st.refused) || {})[role]);
+        if (no) v.keyNotes[role] = __cdbEx_qwDot(no);
+        else if (Array.isArray(st.off) && st.off.indexOf(role) >= 0) v.keyNotes[role] = "Off, because the list says Off. Pick any key there to turn it on.";
+      });
+    }
     if (st.wayland === false) { v.state = "x11"; return v; }
     if (st.wayland !== true) return v;
 
@@ -2960,6 +2972,32 @@
     v.attention = v.setup.length ? "A step is needed on this desktop." : off ? "Quick write is off here."
       : refusals ? "A key does not work here." : "";
     return v;
+  }
+
+  // The user's own keys, {role: "Ctrl+Space"}, KDE Plasma and X11. The adapter
+  // checks a key and reads them here at every start; the .jsonc wins and locks
+  // the choice.
+  var __cdbEx_QW_KEYS = "quickWriteKeys";
+  function __cdbEx_qwKeys() {
+    var p = __cdbEx_paths(), jsonc = __cdbEx_readFileKey(p.jsonc, __cdbEx_QW_KEYS);
+    return { value: __cdbEx_qwObj(jsonc) || __cdbEx_qwObj(__cdbEx_readFileKey(p.json, __cdbEx_QW_KEYS)) || {}, locked: !!__cdbEx_qwObj(jsonc) };
+  }
+  if (process.platform === "linux") globalThis.__cdbQuickWriteKeys = function () { return __cdbEx_qwKeys().value; };
+  function __cdbEx_qwSetKey(role, key) {
+    var q = globalThis.__cdbQuickWrite;
+    if (!q || typeof q.setKey !== "function" || !__cdbEx_qwHas(__cdbEx_QW_ROLES, role) || typeof key !== "string" || key.length > 40) {
+      return Promise.resolve({ ok: false, error: "This key cannot be used." });
+    }
+    if (__cdbEx_qwKeys().locked) return Promise.resolve({ ok: false, error: __cdbEx_QW_KEYS + " is set in claude-desktop-extra.jsonc. Edit that file to change it." });
+    return __cdbEx_qwWithin(function () { return q.setKey(role, key); }, __cdbEx_QW_RECHECK_MS).then(function (why) {
+      if (why) return { ok: false, error: __cdbEx_qwText(why) };
+      var res = __cdbEx_writeCfg(function (cfg) {
+        var keys = Object.assign({}, __cdbEx_qwObj(cfg[__cdbEx_QW_KEYS]));
+        if (key) keys[role] = key; else delete keys[role];
+        if (Object.keys(keys).length) cfg[__cdbEx_QW_KEYS] = keys; else delete cfg[__cdbEx_QW_KEYS];
+      });
+      return res.ok ? __cdbEx_qwStatus() : __cdbEx_qwFail(new Error("The key works now but was not saved: " + res.error));
+    }).catch(__cdbEx_qwFail);
   }
 
   function __cdbEx_qwFail(e) { return { ok: false, error: __cdbEx_qwText((e && e.message) || String(e)) }; }
@@ -5298,6 +5336,7 @@
     "cdb-quick-write:status": function () { return __cdbEx_qwStatus(); },
     "cdb-quick-write:recheck": function () { return __cdbEx_qwRecheck(); },
     "cdb-quick-write:run-setup": __cdbEx_withSender(function (ev, id) { return __cdbEx_qwRunSetup(ev && ev.sender, id); }),
+    "cdb-quick-write:set-key": function (role, key) { return __cdbEx_qwSetKey(role, key); },
     "cdb-cu-status:reset-screen-sharing": function () {
       return __cdbEx_cusReset().then(null, function (e) { return { ok: false, error: (e && e.message) || String(e) }; });
     },

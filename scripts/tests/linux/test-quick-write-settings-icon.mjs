@@ -39,7 +39,7 @@ const nodeRequire = createRequire(import.meta.url);
 
 // The real bridge wired to the real handlers. `qw` becomes the adapter global.
 // `answer` is what the user clicks in the native question (1 = Run, 0 = Cancel).
-function rig({ qw, platform = "linux", url = "https://claude.ai/settings/desktop", answer = 1, home, winState = {}, noParent = false } = {}) {
+function rig({ qw, platform = "linux", url = "https://claude.ai/settings/desktop", answer = 1, home, winState = {}, noParent = false, keep = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cdb-qw-"));
   const handlers = {}, diags = [], calls = [], asked = [], waits = [];
   const sender = { getURL: () => url, isDestroyed: () => false };
@@ -69,14 +69,18 @@ function rig({ qw, platform = "linux", url = "https://claude.ai/settings/desktop
     contextBridge: { exposeInMainWorld: (_n, a) => { api = a; } },
     ipcRenderer: { invoke: async (ch, ...a) => { calls.push([ch, ...a]); return handlers[ch] ? handlers[ch]({ sender }, ...a) : { ok: false, error: "no handler " + ch }; } },
   }) }));
-  rmSync(dir, { recursive: true, force: true });
+  const done = () => rmSync(dir, { recursive: true, force: true });
+  if (!keep) done();
+  const config = () => JSON.parse(readFileSync(join(dir, "claude-desktop-extra.json"), "utf8"));
+  const lock = (o) => writeFileSync(join(dir, "claude-desktop-extra.jsonc"), JSON.stringify(o));
+  const saved = () => sb.__cdbQuickWriteKeys();
   // A bridge without the methods answers an empty view: the checks below fail
   // one by one instead of the harness dying on the first.
   const raw = api, none = async () => ({ setup: [], problems: [], lines: [], marks: {}, help: "" });
   api = Object.assign({ quickWriteStatus: none, quickWriteRecheck: none, quickWriteRunSetup: none }, raw);
   // `direct` skips the bridge: what a tampered preload could send.
   const direct = async (ch, ...a) => (handlers[ch] ? handlers[ch]({ sender }, ...a) : {});
-  return { api, raw, direct, diags, calls, asked, win, skip, waits };
+  return { done, config, lock, saved, api, raw, direct, diags, calls, asked, win, skip, waits };
 }
 const plain = (v) => JSON.parse(JSON.stringify(v)); // what IPC delivers
 
@@ -100,6 +104,10 @@ const CASES = {
   kdeStep: st({ ...KDE, caps: caps({ setup: STEPS, notes: NOTES.slice(0, 2) }) }),
   oneStep: st({ ...KDE, caps: caps({ setup: STEPS.slice(1) }) }),
   idle: st({ ...KDE, desktop: "", running: false, started: false, caps: null }),
+  // Own keys: one set, one refused, one that upstream's list has off.
+  own: st({ ...KDE, keys: { dictate: "Ctrl+Space", talk: "Alt+Space", card: "F9" }, refused: { talk: "Alt+Space is already used by KRunner" }, off: ["card"] }),
+  ownNone: st({ ...KDE, keys: {} }),
+  ownX11: st({ wayland: false, provided: false, backend: "", running: false, caps: null, keys: { dictate: "Ctrl+Space" } }),
   gnomeIdle: st({ ...GNOME, running: false, started: false, caps: null }),
   gnome: st({ ...GNOME, caps: caps({ keys: "chord", stray: false, swallow: false, hud: "host", notes: ["A note of the helper."] }) }),
   refused: st({ ...KDE, refused: { card: "Right Alt is already used", bogus: "x" } }),
@@ -127,7 +135,7 @@ await runSuite(async () => {
   r.ok(v.x11.ok === true && v.x11.state === "x11" && v.x11.icon === false && !said(v.x11).length && !Object.keys(v.x11.marks).length, "X11: no icon, nothing to say");
   const INTRO = "Quick write on Wayland is provided by Claude Desktop Extra. Anthropic's build supports it on X11 only.";
   r.ok(v.bare.state === "running" && v.bare.icon && !said(v.bare).length && v.bare.intro === INTRO && !v.bare.attention, "a helper with nothing to report: the mark, the constant line, no invented one");
-  r.ok(Object.values(v).every((x) => x.icon === (x.intro === INTRO) && (x.icon || [v.x11, v.unavailable, v.unlisted].includes(x))) && !v.unavailable.icon && !v.unlisted.icon && !v.unavailable.intro,
+  r.ok(Object.values(v).every((x) => x.icon === (x.intro === INTRO) && (x.icon || [v.x11, v.ownX11, v.unavailable, v.unlisted].includes(x))) && !v.unavailable.icon && !v.unlisted.icon && !v.unavailable.intro,
     "marked exactly where the adapter serves the session, with the constant line");
   for (const p of [undefined, false, "yes", 1]) r.ok((await rig({ qw: { status: () => st({ provided: p }) } }).api.quickWriteStatus()).icon === false, "provided " + JSON.stringify(p) + ": no mark");
   r.ok(v.blocked.state === "idle" && v.blocked.icon && v.blocked.attention === "A step is needed on this desktop." && v.blocked.setup.length === 1 && v.blocked.recheck && !v.blocked.problems.length && !v.blocked.help.length,
@@ -151,9 +159,29 @@ await runSuite(async () => {
     !/works on/.test(JSON.stringify(v.notnow)) && /did not take the key/.test(v.notnow.marks.dictate), "keys refused for now: the reason, that it is tried again, no list of other desktops", JSON.stringify(v.notnow));
   r.ok(v.nokeys.state === "unavailable" && /held key/.test(v.nokeys.problems[0]), "no hold key: unavailable");
   const dots = Object.keys(v).filter((k) => v[k].attention).sort().join();
-  r.ok(dots === "blocked,dead,kdeStep,nokeys,notnow,oneStep,refused,unavailable,unlisted" && v.kdeStep.attention === "A step is needed on this desktop." && v.refused.attention === "A key does not work here." && v.dead.attention === "Quick write is off here.",
+  r.ok(dots === "blocked,dead,kdeStep,nokeys,notnow,oneStep,own,refused,unavailable,unlisted" && v.kdeStep.attention === "A step is needed on this desktop." && v.refused.attention === "A key does not work here." && v.dead.attention === "Quick write is off here.",
     "the attention reason: an open step, a refused key, off - and nothing else", dots);
   r.ok(Object.values(v).every((x) => !/\u2014|\bI\b/.test(JSON.stringify([said(x), x.marks, x.attention]))), "no em dash and no \"I\" in any sentence");
+  r.ok(v.kde.keys === null && v.x11.keys === null && JSON.stringify(v.ownNone.keys) === '{"dictate":"","talk":"","card":""}' && v.ownX11.state === "x11" && !v.ownX11.icon && v.ownX11.keys.dictate === "Ctrl+Space",
+    "own keys: null where the adapter has none, X11 gets them without the mark");
+  r.ok(Object.keys(v.own.keyNotes).join() === "talk,card" && /KRunner/.test(v.own.keyNotes.talk) && /list says Off/.test(v.own.keyNotes.card), "a refused own key and one that is off are said", JSON.stringify(v.own.keyNotes));
+  {
+    const got = [];
+    const g = rig({ keep: true, qw: { status: () => CASES.own, setKey: async (...a) => { got.push(a); return a[1] === "Alt+Space" ? "Alt+Space is already used by /home/x/KRunner." : ""; } } });
+    r.ok((await g.api.quickWriteSetKey("dictate", "Ctrl+Space")).ok === true && JSON.stringify(g.config().quickWriteKeys) === '{"dictate":"Ctrl+Space"}', "a key that works is saved", JSON.stringify(g.config()));
+    const no = await g.api.quickWriteSetKey("talk", "Alt+Space");
+    r.ok(no.ok === false && /already used/.test(no.error) && !/home/.test(no.error) && !g.config().quickWriteKeys.talk, "a refused key is not saved, and its reason has no path");
+    r.ok(g.saved().dictate === "Ctrl+Space", "the adapter reads it at the next start");
+    r.ok((await g.api.quickWriteSetKey("dictate", "")).ok === true && !("quickWriteKeys" in g.config()), "upstream's key again: the entry is gone");
+    const n = got.length;
+    for (const bad of [["x", "F9"], ["__proto__", "F9"], ["dictate", "F".repeat(41)]]) r.ok((await g.direct("cdb-quick-write:set-key", ...bad)).ok === false && got.length === n, "set-key " + JSON.stringify(bad).slice(0, 30) + ": refused before the adapter");
+    for (const bad of [["dictate", 5], ["dictate"], [{}, "F9"], []]) r.ok((await g.direct("cdb-quick-write:set-key", ...bad)).ok === false && got.length === n, "set-key " + JSON.stringify(bad) + ": refused before the adapter");
+    g.lock({ quickWriteKeys: { dictate: "F8" } });
+    r.ok(g.saved().dictate === "F8" && /jsonc/.test((await g.api.quickWriteSetKey("dictate", "F9")).error) && got.length === n, "a key in the .jsonc wins and locks the choice");
+    g.done();
+    r.ok((await rig({ qw: { status: () => CASES.own, setKey: async () => { throw new Error("boom"); } } }).api.quickWriteSetKey("dictate", "F9")).ok === false, "a throwing adapter answers ok:false");
+    r.ok((await rig({ qw: { status: () => CASES.own, setKey: async () => "" }, url: "https://evil.example/" }).api.quickWriteSetKey("dictate", "F9")).ok === false, "set-key from a foreign sender is rejected");
+  }
   const absent = rig();
   r.ok((await absent.api.quickWriteStatus()).state === "absent" && (await absent.api.quickWriteStatus()).icon === false, "without the adapter: absent, no icon");
   for (const [bad, want] of [[() => null, "absent"], [() => "x", "absent"], [() => ({}), "unknown"], [() => ({ wayland: "yes", backend: {} }), "unknown"]]) {
@@ -331,7 +359,7 @@ await runSuite(async () => {
   r.ok(/^[\x00-\x7f]*$/.test(PAGE_JS), "the page module is ASCII");
   const real = rig().raw;
   const used = [...new Set([...PAGE_JS.matchAll(/\bapi\.(\w+)/g)].map((m) => m[1]))];
-  r.ok(used.length === 3 && used.every((k) => typeof real[k] === "function"), "every bridge method the page calls exists: " + used.join(", "));
+  r.ok(used.length === 4 && used.every((k) => typeof real[k] === "function"), "every bridge method the page calls exists: " + used.join(", "));
   let bundle;
   const staged = join(out, "index.js");
   writeFileSync(staged, '"use strict";var upstream=1;\n');
@@ -352,7 +380,7 @@ await runSuite(async () => {
     const on = {};
     const ctx = { process: { platform }, require: (m) => (m === "electron" ? { app: { on: (e, f) => { on[e] = f; } } } : { URL }) };
     ctx.globalThis = ctx;
-    if (wayland !== null) ctx.__cdbQuickWrite = { isWayland: () => wayland };
+    if (wayland !== null) ctx.__cdbQuickWrite = { isWayland: () => wayland === true, status: () => ({ keys: wayland === "x11 keys" ? {} : null }) };
     vm.runInContext(bundle, vm.createContext(ctx));
     return (url) => {
       const w = { js: [], css: [] }, ev = {};
@@ -371,6 +399,7 @@ await runSuite(async () => {
     const none = runMain("linux", wl)("https://claude.ai/new");
     r.ok(!none.js.length && !none.css.length, label + ": no stylesheet, no page script");
   }
+  r.ok(runMain("linux", "x11 keys")("https://claude.ai/new").js.length === 1, "X11 with own keys: the page script, for the key picker");
   const CSS = good.css[0];
 
   // ---------------------------------------------------------------- [page]
@@ -446,9 +475,10 @@ function pageMain() {
     w.console.warn = function (m) { t.warns.push(String(m)); };
     w.addEventListener("error", function (e) { t.warns.push("ERROR " + e.message); });
     Object.defineProperty(w.navigator, "clipboard", { value: { writeText: function (s) { t.copied.push(s); return o.noClip ? Promise.reject(new Error("x")) : Promise.resolve(); } } });
-    t.ran = [];
+    t.ran = []; t.set = [];
     if (o.bridge !== false) w.cdbExtra = {
       quickWriteRunSetup: function () { t.ran.push(Array.prototype.slice.call(arguments)); return new Promise(function (res) { t.finish = function (v) { if (v && v.ok) t.view = v; res(v ? JSON.parse(JSON.stringify(v)) : { ok: false }); }; }); },
+      quickWriteSetKey: function (r, k) { t.set.push([r, k]); return new Promise(function (res) { t.answer = function (v) { res(JSON.parse(JSON.stringify(v))); }; }); },
       quickWriteStatus: function () { t.reads++; return o.reject ? Promise.reject(new Error("x")) : Promise.resolve(JSON.parse(JSON.stringify(t.view))); },
       quickWriteRecheck: function () { t.checks++; if (t.next) t.view = t.next; return Promise.resolve(JSON.parse(JSON.stringify(t.next || { ok: false }))); }
     };
@@ -485,7 +515,7 @@ function pageMain() {
       if (!V[name].icon || /^(run|recheck)/.test(name)) continue;
       t = await scene(V[name]); await sleep(50);
       var hd = t.head(), dot = hd && t.w.getComputedStyle(hd.querySelector(".cdb-qw-dot")).display !== "none";
-      var want = /^(blocked|dead|kdeStep|nokeys|notnow|oneStep|refused)$/.test(name);
+      var want = /^(blocked|dead|kdeStep|nokeys|notnow|oneStep|own|refused)$/.test(name);
       ok(!!hd && !t.d.querySelector("[data-tip],[data-cdb-qw][title]"), name + ": no mark of ours carries data-tip or title (claude.ai or the browser would draw a second tooltip)");
       ok(!!hd && !t.panel() && dot === want, name + ": closed until clicked, " + (want ? "dot" : "no dot"), !!hd + " " + !!t.panel() + " " + dot);
       if (want) ok(hd.getAttribute("data-cdb-qw-tip") === V[name].attention && hd.getAttribute("aria-label").indexOf(V[name].attention + " ") === 0, name + ": tooltip and label start with the reason");
@@ -618,6 +648,55 @@ function pageMain() {
     ok(t.q('[data-cdb-qw="head"]').length === 1 && !t.panel(), "reopened: drawn again, once, and closed");
     new t.w.Function(SRC)(); await sleep(100);
     ok(t.q('[data-cdb-qw="head"]').length === 1, "a second injection draws nothing twice");
+
+    // --- own keys
+    function pick(r) { return t.q(".cdb-qw-pick").filter(function (b) { return b.closest("[data-settings-row]").getAttribute("aria-labelledby") === "k-" + r; })[0]; }
+    function choose(r, v) { var s = pick(r).querySelector("select"); s.value = v; s.dispatchEvent(new t.w.Event("change", { bubbles: true })); }
+    function press(key, o) { var e = new t.w.KeyboardEvent("keydown", Object.assign({ key: key, bubbles: true, cancelable: true }, o)); (t.d.activeElement || t.d.body).dispatchEvent(e); return e; }
+    t = await scene(V.kde);
+    ok(!t.q(".cdb-qw-pick").length, "no own keys on this desktop: no picker");
+    t = await scene(V.ownX11);
+    ok(!t.marks() && !t.panel() && t.q(".cdb-qw-pick").length === 3 && pick("dictate").querySelector("select").value === "Ctrl+Space", "X11: three pickers, no mark");
+    t = await scene(V.own);
+    ok(pick("dictate").nextElementSibling.querySelector(".up") && pick("dictate").classList.contains("cdb-qw-own"), "left of upstream's list, which steps back while an own key is used");
+    ok(t.w.getComputedStyle(pick("dictate").nextElementSibling).opacity === "0.5" && !t.q(".up")[0].disabled, "... but stays usable");
+    ok(/KRunner/.test(pick("talk").textContent) && /list says Off/.test(pick("card").textContent) && pick("card").querySelector("select").value === "F9", "refused and off are said beside the key; a key that is no suggestion is listed");
+    t = await scene(V.ownNone);
+    ok(t.q(".cdb-qw-pick").length === 3 && pick("dictate").querySelector("select").value === "" && !pick("dictate").classList.contains("cdb-qw-own"), "no own key yet: upstream's list counts");
+    choose("dictate", "Ctrl+Space"); await sleep(10);
+    ok(JSON.stringify(t.set) === '[["dictate","Ctrl+Space"]]' && pick("dictate").querySelector("select").disabled, "a suggestion is sent, the picker waits", JSON.stringify(t.set));
+    t.answer({ ok: false, error: "Ctrl+Space is already used by <b>X</b>." }); await sleep(20);
+    ok(pick("dictate").querySelector("select").value === "" && /used by <b>X<\/b>/.test(pick("dictate").textContent), "refused: the old choice, and why, as text");
+    choose("dictate", "press"); await sleep(10);
+    var rec = pick("dictate").querySelector("button");
+    ok(!!rec && t.d.activeElement === rec && /Esc cancels/.test(pick("dictate").textContent), "press your own: a focused button that listens");
+    var heard = 0; t.d.addEventListener("keydown", function () { heard++; });
+    press("Control", { ctrlKey: true }); press("Alt", { ctrlKey: true, altKey: true });
+    ok(rec.textContent === "Ctrl + Alt + ..." && t.set.length === 1, "modifiers alone are shown and wait for a key", rec.textContent);
+    await sleep(3300);
+    ok(pick("dictate").querySelector("button") === rec && t.d.activeElement === rec, "a status poll does not stop it");
+    var ev = press("j", { ctrlKey: true, altKey: true }); await sleep(10);
+    ok(JSON.stringify(t.set[1]) === '["dictate","Ctrl+Alt+J"]' && ev.defaultPrevented && !heard, "the key is sent once and reaches neither the page nor a menu", JSON.stringify(t.set));
+    t.answer(V.own); await sleep(20);
+    ok(pick("dictate").querySelector("select").value === "Ctrl+Space", "the answer is drawn");
+    var names = [["\u0020", { metaKey: true }, "Meta+Space"], ["ArrowUp", { ctrlKey: true, shiftKey: true }, "Ctrl+Shift+Up"], ["F9", {}, "F9"], ["\u043b", { ctrlKey: true, code: "KeyK" }, "Ctrl+K"], ["z", { ctrlKey: true, altKey: true, code: "KeyY" }, "Ctrl+Alt+Z"], ["PageDown", { altKey: true }, "Alt+PageDown"]];
+    t.names = [];
+    for (var c of names) {
+      choose("talk", "press"); press(c[0], c[1]); await sleep(10);
+      if (t.set[t.set.length - 1][1] !== c[2]) t.names.push(t.set[t.set.length - 1][1]);
+      t.answer(V.own); await sleep(10);
+    }
+    ok(!t.names.length, "names as main reads them", t.names.join());
+    var n = t.set.length;
+    choose("card", "press"); leaked = 0; t.d.addEventListener("keydown", function (e) { if (e.key === "Escape") leaked++; });
+    press("Escape");
+    ok(t.set.length === n && !!pick("card").querySelector("select") && !leaked, "Escape while recording only stops that");
+    choose("card", "press"); pick("card").querySelector("button").blur();
+    ok(!!pick("card").querySelector("select") && !press("x", {}).defaultPrevented, "focus lost: it stops, and the page has its keys back");
+    choose("card", "press"); await t.close();
+    ok(!press("x", {}).defaultPrevented && !t.q(".cdb-qw-pick").length, "Settings closed while recording: nothing is left listening");
+    await t.open(); for (var z = 0; z < 6; z++) { t.rerender({ id: "_q_" + z }); await sleep(70); } await sleep(100);
+    ok(t.q(".cdb-qw-pick").length === 3, "re-rendered: one picker per key");
 
     // --- anchors
     t = await scene(V.gnome);

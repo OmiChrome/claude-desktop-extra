@@ -8,12 +8,15 @@ This covers [`fix_quick_write_settings_icon.nim`](../patches/linux/fix_quick_wri
 [`quick_write_settings_icon_main.js`](../js/quick_write_settings_icon_main.js); main inserts the stylesheet and runs
 [`quick_write_settings_icon_page.js`](../js/quick_write_settings_icon_page.js) in every https claude.ai / claude.com
 page on `dom-ready`. It installs only where `window.cdbExtra.quickWriteStatus` exists (the main view's preload), and
-observes the page only on a Wayland session with the Quick write adapter present.
+observes the page only where the Quick write adapter serves the session or offers own keys.
 
 **None of these anchors ship in the desktop `app.asar`.** They are remote claude.ai code, so a green build says
 nothing about them. A missing one logs one line per page load in `claude.ai-web.log` and that part is not drawn.
 
-Desktop side: `cdb-quick-write:status` / `:recheck` / `:run-setup` in `js/extra_settings_main.js` (`__cdbEx_qwView`),
+On X11 the script draws the key pickers only (`status().keys`, no mark, no panel). The pickers sit in the same
+`[data-settings-control]` box as the key marks, and `.cdb-qw-own~*` dims upstream's dropdown while an own key is used.
+
+Desktop side: `cdb-quick-write:status` / `:recheck` / `:run-setup` / `:set-key` in `js/extra_settings_main.js` (`__cdbEx_qwView`),
 `quickWriteStatus` / `quickWriteRecheck` / `quickWriteRunSetup` in `js/extra_settings_bridge.js`, and the adapter's
 `globalThis.__cdbQuickWrite.status()` / `.recheck()` / `.runSetup(id)`.
 
@@ -46,7 +49,7 @@ section#<a>[data-settings-section-titled]
     div[role=group][aria-labelledby=<b>-dictate]
       div#<b>-sableOtterDictateHold[data-settings-row]
         div[data-settings-text]
-        div[data-settings-control]    (our key mark) + the dropdown
+        div[data-settings-control]    (our key mark) (our key picker) + the dropdown
       div[data-settings-row]          Clean up dictation
     div[role=group][aria-labelledby=<b>-write]
       div#<b>-sableOtterTalkHold[data-settings-row]

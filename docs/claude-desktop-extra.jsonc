@@ -42,6 +42,10 @@
   // A value here locks the Settings editor. Invalid lists grant no additional trust.
   // "autoFixTrustedAuthors": ["github.com/my-app[bot]", "ghe.example/username"],
 
+  // quickWriteKeys: your own hold keys for Quick write (dictate, talk, card) on X11 and
+  // KDE Plasma. A value here locks the lists in Settings.
+  // "quickWriteKeys": { "dictate": "Ctrl+Space", "talk": "Ctrl+Shift+Space" },
+
   // codeSessionInstructions: text added to the system prompt of every new Code
   // session, after Anthropic's own and before your organization's instructions.
   // Empty or unset leaves sessions as Anthropic ships them. At most 50000 characters

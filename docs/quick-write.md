@@ -12,11 +12,25 @@ Turn it on in **Settings -> Desktop app -> Quick write -> Dictate anywhere**. It
 
 The keys are chosen in the same settings section, as on X11.
 
+## Your own keys
+
+Right Ctrl is hard to reach with one hand. On X11 and on KDE Plasma every mode can have another key: open the small list left of Anthropic's key list in **Settings -> Desktop app -> Quick write**.
+
+- Pick a suggestion, for example **Ctrl + Space** for Dictate or **Ctrl + Shift + Space** for Speak.
+- Or pick **Press your own...** and press the keys. A key needs Ctrl, Alt or Meta with it; F1 to F24, Pause, Scroll Lock and Menu also work alone.
+- **Key from the list** goes back to Anthropic's key. **Off** in Anthropic's list turns the mode off, your own key included.
+
+Hold the key while you speak, as before. While Quick write is on, the key belongs to Claude and does nothing else in your apps. A key that another program already uses is refused; on KDE the message names the program. Ctrl + A, C, V, X and Z cannot be used.
+
+On sway and Hyprland the keys are Anthropic's for now.
+
+The choice is saved as `quickWriteKeys` in `claude-desktop-extra.json`, for example `{ "dictate": "Ctrl+Space", "talk": "Ctrl+Shift+Space" }`. In the `.jsonc` it wins and locks the lists.
+
 ## Where it works
 
 | Session | State |
 |---------|-------|
-| X11 | Anthropic's own Quick write. This package adds nothing |
+| X11 | Anthropic's own Quick write. This package adds [your own keys](#your-own-keys) only |
 | Wayland: sway | supported |
 | Wayland: Hyprland | supported: 0.56.2 or newer 0.56 (`hyprland.conf` or Lua), 0.57.2 or newer 0.57 (Lua) |
 | Wayland: KDE Plasma | supported from Plasma 6.6. Not on NixOS: the KDE helper cannot run there (sway and Hyprland work on NixOS) |

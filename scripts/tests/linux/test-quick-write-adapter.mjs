@@ -13,6 +13,7 @@
 //  [7b] setup steps for the user, recheck
 //  [7c] running a setup step by its id
 //  [7d] caps events: paste permission, a key watcher that dies and returns
+//  [7e] the user's own keys: KDE (a fake kglobalaccel), X11 (a fake grabber)
 //   [8] clipboard shapes
 //   [9] HUD window
 //   [R] the compiled patch on the extract (tmp/app.asar.contents or
@@ -169,7 +170,7 @@ async function main() {
       ok(w.qw.clipboard(w.electron) === w.electron.clipboard, tag + "clipboard() is Electron's object");
       const win = w.qw.hudWindow(w.electron, options);
       ok(win.options === options && !Object.hasOwn(win, "showInactive") && !Object.hasOwn(win, "getNativeWindowHandle") && !win.on_["page-title-updated"], tag + "hudWindow() is a plain window with upstream's options");
-      ok(w.qw.native(w.native) === w.native, tag + "native() is the real module");
+      ok(w.qw.native(w.native) === w.native, tag + "native() is the real module without the X11 key client");
       eq(tag + "available() answers false without a helper", await w.qw.available(), false);
       ok(w.kids.length === 0 && w.qw.status().provided === false, tag + "no process started, not provided by us");
     }
@@ -823,6 +824,109 @@ async function main() {
     eq("Quick write off: the helper stays as long as the step takes", (await q.qw.runSetup("kwin-keys")).done, true);
     ok(await until(() => q.kid.closed) && q.kids.length === 1, "... and ends after it");
     eq("... active for the step only", q.ops().filter((x) => /activate|setup|set-keys/.test(x)), ["activate", "setup-run", "deactivate"]);
+  });
+
+  await part("[7e] the user's own keys", async () => {
+    // kglobalaccel as far as the adapter uses it; `shared` outlives an app process.
+    const COMP = "claude-quick-write-keys-com.anthropic.Claude";
+    const kde = async ({ saved = {}, others = {}, fail = "", ...o } = {}) => {
+      const k = { have: new Map(), calls: [], handlers: [], fail };
+      class DBus {
+        async connect() { if (k.fail === "connect") throw new Error("no bus"); k.bus = this; }
+        onSignal(f) { k.handlers.push(f); }
+        async addMatch() {}
+        async call({ member, body }) {
+          k.calls.push(member);
+          if (k.fail === member) throw new Error("timeout calling " + member);
+          if (member === "globalShortcutsByKey") { const c = body[0][0][0]; return { body: [others[c] ? [["act", others[c][1], "comp", others[c][0]]] : [...k.have].filter(([, v]) => v === c).map(([a]) => [a, a, COMP, "Claude"])] }; }
+          if (member === "setShortcutKeys") { const c = body[1][0][0][0]; if (k.fail !== "silent") k.have.set(body[0][1], c); return { body: [k.fail === "silent" ? [] : [[[c, 0, 0, 0]]]] }; }
+          if (member === "unregister") return { body: [k.have.delete(body[1])] };
+          return { body: [] };
+        }
+      }
+      const w = await world({ env: { XDG_CURRENT_DESKTOP: "KDE", SWAYSOCK: "" }, globals: { __cuWlrootsBridgeBin: undefined, __cuKwinBridgeBin: BRIDGE, __cdbKdeGsRebind: { DBus }, __cdbQuickWriteKeys: () => saved }, ...o });
+      w.k = k; w.keys = () => [...k.have].map(([a, c]) => a.slice(11) + "=" + c.toString(16)).sort().join();
+      w.sig = (member, role, comp = COMP) => k.handlers.forEach((f) => f({ member, body: [comp, "_k_session:" + role, 1n] }));
+      w.last = () => { const r = w.reqs.filter((x) => x.op === "set-keys").pop(); return [r.talk, r.card, r.dictate]; };
+      return w;
+    };
+    let w = await kde();
+    await w.sync();
+    eq("KDE, no own key: nothing asked of kglobalaccel, upstream's keys sent", [w.k.calls.length, w.last(), w.qw.status().keys], [0, ["right-control+right-shift", "right-option", "right-control"], {}]);
+    eq("a key set while running", await w.qw.setKey("dictate", "Ctrl+Space"), "");
+    await w.sync();
+    eq("... registered, the helper is told off for that role only", [w.keys(), w.last(), w.qw.status().keys, w.qw.status().bound.sort()], ["dictate=4000020", ["right-control+right-shift", "right-option", "off"], { dictate: "Ctrl+Space" }, ["card", "dictate", "talk"]]);
+    w.events.length = 0;
+    w.sig("globalShortcutPressed", "dictate"); w.sig("globalShortcutRepeated", "dictate"); w.sig("globalShortcutPressed", "dictate"); w.sig("globalShortcutReleased", "dictate");
+    eq("press, repeats, release: one hold", w.events, [{ kind: "hold", key: "dictate", down: true }, { kind: "hold", key: "dictate", down: false }]);
+    w.events.length = 0; w.sig("globalShortcutPressed", "dictate", "someone-else"); w.sig("globalShortcutPressed", "talk"); w.sig("globalShortcutPressed", "constructor");
+    eq("signals of other components and roles are not ours", w.events, []);
+    eq("no key hint for an own key", [w.qw.keyHint("talk", "x"), await w.qw.setKey("talk", "Ctrl+Shift+Space"), w.qw.keyHint("talk", "x")], ["x", "", ""]);
+    eq("the same key twice", await w.qw.setKey("card", "Ctrl+Space"), "Ctrl+Space is already the Dictate key.");
+    w.sig("globalShortcutPressed", "dictate"); w.events.length = 0;
+    eq("changed during a hold: the hold ends as cancelled", [await w.qw.setKey("dictate", "F9"), w.events.map((e) => e.kind), w.keys()], ["", ["stray", "hold"], "dictate=1000038,talk=6000020"]);
+    eq("back to upstream's key", [await w.qw.setKey("dictate", ""), await w.qw.setKey("talk", ""), w.keys()], ["", "", ""]);
+    await w.sync(); eq("... which the helper has again", w.last(), ["right-control+right-shift", "right-option", "right-control"]);
+
+    for (const [key, why] of [["Space", /Add Ctrl, Alt or Meta/], ["A", /Add Ctrl/], ["Shift+Space", /Add Ctrl/], ["Ctrl+V", /Every app uses/], ["Ctrl+C", /Every app/], ["Ctrl", /cannot be used/], ["Shift+Ctrl+Space", /cannot be used/], ["Ctrl+Ctrl+A", /cannot be used/], ["Hyper+A", /cannot be used/],
+      ["Ctrl+\u00e9", /cannot be used/], ["Ctrl+Escape", /cannot be used/], ["Ctrl++", /cannot be used/], ["Ctrl+Shift+1", /without Shift/], ["F25", /Add|cannot/], ["Ctrl+constructor", /cannot be used/], ["Ctrl+Space; reboot", /cannot be used/]])
+      ok(why.test(await w.qw.setKey("dictate", key)) && w.keys() === "", "refused: " + JSON.stringify(key));
+    for (const [key, code] of [["Ctrl+Space", 0x04000020], ["Alt+Space", 0x08000020], ["Meta+Space", 0x10000020], ["Ctrl+Alt+Shift+Meta+Z", 0x1e00005a], ["Ctrl+Shift+V", 0x06000056], ["Alt+`", 0x08000060], ["F13", 0x0100003c], ["Shift+F1", 0x03000030], ["Pause", 0x01000008], ["Meta+Insert", 0x11000006]])
+      eq("Qt code of " + key, [await w.qw.setKey("dictate", key), w.keys()], ["", "dictate=" + code.toString(16)]);
+    for (const bad of [["x", "Ctrl+Space"], ["constructor", "Ctrl+Space"], ["dictate", 5], ["dictate", null]]) ok((await w.qw.setKey(...bad)) !== "", "malformed call refused: " + JSON.stringify(bad));
+
+    w = await kde({ others: { [0x08000020]: ["KRunner", "KRunner"], [0x04000020]: ["Wispr Flow", "Dictate while held"] } });
+    await w.qw.setKey("dictate", "Meta+Space");
+    ok(/^Alt\+Space is already used by KRunner\. Remove it there/.test(await w.qw.setKey("dictate", "Alt+Space")) && /by Wispr Flow \(Dictate while held\)/.test(await w.qw.setKey("dictate", "Ctrl+Space")), "a taken key: who has it");
+    eq("... the working key stays", [w.keys(), w.qw.status().keys, w.qw.status().refused], ["dictate=10000020", { dictate: "Meta+Space" }, {}]);
+
+    w = await kde({ saved: { dictate: "Ctrl+Space", talk: "rm -rf", card: 7, x: "F9" }, others: { [0x04000020]: ["Other", "Do"] } });
+    await until(() => w.qw.status().refused.dictate); await w.sync();
+    eq("a saved key that is taken at the start: said, not silent; broken entries ignored", [/already used by Other/.test(w.qw.status().refused.dictate), w.qw.status().keys, w.last()], [true, { dictate: "Ctrl+Space" }, ["right-control+right-shift", "right-option", "off"]]);
+
+    for (const fail of ["connect", "setShortcutKeys", "silent"]) {
+      w = await kde({ fail }); const said = await w.qw.setKey("dictate", "Ctrl+Space"); await w.sync();
+      ok(said !== "" && !/undefined/.test(said), "kglobalaccel fails at " + fail + ": refused with a sentence", said);
+      eq("... and upstream's key is back", [w.last()[2], w.qw.status().keys, w.keys()], ["right-control", {}, ""]);
+    }
+
+    w = await kde({ saved: { dictate: "Ctrl+Space" } }); await until(() => w.keys());
+    w.a.sableOtterSetKeys("off", "right-option", "off"); await until(() => !w.keys());
+    eq("the list says Off: the own key is given back", [w.keys(), w.qw.status().off], ["", ["talk", "dictate"]]);
+    w.a.sableOtterSetKeys("off", "right-option", "right-shift");
+    ok(await until(() => w.keys() === "dictate=4000020"), "... and taken again");
+    w.k.have.clear(); w.sig("globalShortcutPressed", "dictate"); w.events.length = 0;
+    w.k.handlers.forEach((f) => f({ member: "NameOwnerChanged", body: ["org.kde.kglobalaccel", ":1.2", ":1.9"] }));
+    ok(await until(() => w.keys() === "dictate=4000020") && w.events.length === 2, "kglobalaccel restarted during a hold: the hold ends, the key is registered again");
+    w.a.sableOtterStop();
+    ok(await until(() => !w.keys()), "Quick write off: the key is given back");
+    w = await kde({ saved: { dictate: "Ctrl+Space" } }); await until(() => w.keys());
+    w.app["will-quit"](); ok(await until(() => !w.keys()), "app quit: the key is given back");
+
+    // sway, Hyprland: not yet, and it says nothing is there.
+    w = await world({ globals: { __cdbKdeGsRebind: {}, __cdbQuickWriteKeys: () => ({ dictate: "Ctrl+Space" }) } }); await w.sync();
+    eq("sway: no own keys, a saved one changes nothing", [w.qw.status().keys, (await w.qw.setKey("dictate", "F9")) !== "", w.reqs.filter((r) => r.op === "set-keys").pop().dictate], [null, true, "right-control"]);
+
+    // X11: claude-native keeps everything but the role that has an own key.
+    const x11 = async (saved = {}, taken = "") => {
+      const X = { have: {}, on: null };
+      const w = await world({ start: false, env: { XDG_SESSION_TYPE: "x11" }, globals: { __cdbQuickWriteKeys: () => saved, __cdbXKeys: { listen: (f) => { X.on = f; }, take: async (r, t) => { if (t === taken) return t + " is already used by another program"; X.have[r] = t; return ""; }, give: async (r) => { delete X.have[r]; } } } });
+      w.X = X; w.a = w.qw.native(w.native); w.keyCalls = () => w.real.filter((c) => c[0] === "sableOtterSetKeys").map((c) => c.slice(1)).pop();
+      w.events = []; w.a.sableOtterStart((e) => w.events.push(e)); w.a.sableOtterSetKeys("right-control+right-shift", "right-option", "right-control"); await sleep(5);
+      return w;
+    };
+    w = await x11();
+    eq("X11 without an own key: the same calls in the same order, no helper", [w.real.map((c) => c[0]), w.keyCalls(), w.X.have, w.kids.length], [["sableOtterStart", "sableOtterSetKeys"], ["right-control+right-shift", "right-option", "right-control"], {}, 0]);
+    ok(w.a.sableOtterProbe === w.native.sableOtterProbe && w.a.watchVoiceoverStart === w.native.watchVoiceoverStart && w.a.nope === undefined && "sableOtterPaste" in w.a, "... every other method is claude-native's own");
+    eq("X11: a key set while running", [await w.qw.setKey("dictate", "Ctrl+Space"), w.X.have, w.keyCalls()], ["", { dictate: "Ctrl+Space" }, ["right-control+right-shift", "right-option", "off"]]);
+    w.X.on("dictate", "down"); w.X.on("dictate", "escape"); w.X.on("dictate", "up");
+    eq("... hold, Escape, release", w.events.map((e) => e.kind + (e.vk || e.key || "") + (e.down ?? "")), ["holddictatetrue", "stray", "swallowedescapetrue", "swallowedescapefalse", "holddictatefalse"]);
+    eq("... and back", [await w.qw.setKey("dictate", ""), w.X.have, w.keyCalls()[2]], ["", {}, "right-control"]);
+    w.a.sableOtterStop(); w.events.length = 0; w.X.on("dictate", "down");
+    eq("... stopped: nothing is reported", [w.events, w.real.at(-1)[0]], [[], "sableOtterStop"]);
+    w = await x11({ dictate: "Alt+Space" }, "Alt+Space");
+    eq("X11: a saved key that is taken is said", w.qw.status().refused, { dictate: "Alt+Space is already used by another program" });
+    eq("... another one replaces it", [await w.qw.setKey("dictate", "F8"), w.qw.status().refused, w.X.have], ["", {}, { dictate: "F8" }]);
   });
 
   await part("[8] clipboard shapes", async () => {

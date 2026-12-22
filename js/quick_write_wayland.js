@@ -12,8 +12,8 @@
   // init gate, its Settings gate, its clipboard calls and its HUD window here.
   //
   // X11 session: clipboard() is Electron's own object, hudWindow() is upstream's
-  // own window with its own options, native() returns the real module, and no
-  // process is ever spawned.
+  // own window with its own options, native() passes every call to the real
+  // module (see nativeX11), and no process is ever spawned.
   //
   // Rules kept here:
   //  - nothing blocks the main process: every child call is async with a
@@ -116,10 +116,10 @@
 
   var S = {
     child: null, gen: 0, nextId: 0, ending: null, kids: [], waiters: [], lookers: [], capsWait: [], loanAt: 0,
-    launching: false, started: false, cb: null, keys: null, swallow: null, held: null, strayed: false, locked: false,
+    launching: false, started: false, cb: null, keys: null, swallow: null, held: null, real: null, strayed: false, locked: false,
     active: 0, activeHud: false, ids: new Map(), outer: new Map(), nextOuter: HUD_HANDLE,
     fails: 0, parked: false, could: false, retryAt: 0, retrying: null, known: null, adopt: null, inner: 0, restart: null, linger: null, hooks: false,
-    yesAt: 0, noAt: 0, usable: null, fixable: false, reason: "", bound: [], beat: null, refused: {}, error: "", caps: null, desktop: "",
+    yesAt: 0, noAt: 0, usable: null, fixable: false, reason: "", bound: [], beat: null, refused: {}, custom: {}, error: "", caps: null, desktop: "",
     setupWait: null, setupBusy: false, hud: null, placeHud: null, hudFocus: false, owner: 0, offAgain: false, clipTail: Promise.resolve(), copyError: null, electron: null, saved: new Map(), nextSaved: 0, copyPending: false, copyGen: 0, unsaved: false, lastClip: "",
   };
   // `parked`: the helper kept failing and was given up. Quick write is still
@@ -179,6 +179,133 @@
     }
     return "";
   }
+  // ── the user's own keys (KDE Plasma, X11) ─────────────────────────────────
+  // Upstream offers the right-hand modifiers only. Here a role can have any
+  // chord instead ("Ctrl+Space"). X11: js/quick_write_x11_keys.js takes it, and
+  // everything else stays with claude-native (see nativeX11). KDE: a session shortcut in kglobalaccel, which
+  // reports press and release and keeps the key from the app under it, like the
+  // helper's Escape during a dictation (src/quick_write/swallow.rs in
+  // kwin-portal-bridge). The helper is told "off" for that role. Upstream's Off
+  // stays off. kglobalaccel keeps a key whose program died, and that key would be
+  // dead everywhere: a small shell outlives this process and gives it back.
+  var KGA = "org.kde.kglobalaccel", SESSION = "_k_session:";
+  var ROLES = ["talk", "card", "dictate"]; // the order of sableOtterSetKeys
+  var ROLE_NAMES = { talk: "Speak", card: "Type", dictate: "Dictate" };
+  var QT_MODS = { Ctrl: 0x04000000, Alt: 0x08000000, Shift: 0x02000000, Meta: 0x10000000 };
+  var QT_KEYS = { Space: 0x20, Insert: 0x01000006, Delete: 0x01000007, Pause: 0x01000008, Home: 0x01000010, End: 0x01000011, Left: 0x01000012, Up: 0x01000013, Right: 0x01000014, Down: 0x01000015, PageUp: 0x01000016, PageDown: 0x01000017, ScrollLock: 0x01000026, Menu: 0x01000055 };
+  // "Ctrl+Alt+Shift+Meta+<key>", modifiers in that order -> Qt's key code.
+  // Throws a sentence for the user.
+  function qtKey(text) {
+    var parts = String(text).split("+"), key = parts.pop(), code = 0, f = /^F([1-9]|1\d|2[0-4])$/.exec(key);
+    if (parts.join() !== Object.keys(QT_MODS).filter(function (m) { return parts.indexOf(m) >= 0; }).join()) throw new Error("This key cannot be used.");
+    parts.forEach(function (m) { code += QT_MODS[m]; });
+    if (f) return code + 0x01000030 + Number(f[1]) - 1;
+    if (/^(Pause|ScrollLock|Menu)$/.test(key)) return code + QT_KEYS[key];
+    if (!Object.hasOwn(QT_KEYS, key) && !/^[A-Z0-9`\-=\[\]\\;',.\/]$/.test(key)) throw new Error("This key cannot be used.");
+    if (!parts.some(function (m) { return m !== "Shift"; })) throw new Error("Add Ctrl, Alt or Meta to this key.");
+    // Quick write pastes with Ctrl+V itself.
+    if (/^Ctrl\+[ACVXZ]$/.test(text)) throw new Error("Every app uses " + text + ".");
+    if (parts.indexOf("Shift") >= 0 && /^[^A-Z]$/.test(key)) throw new Error("Use this key without Shift.");
+    return code + (QT_KEYS[key] || key.charCodeAt(0));
+  }
+  var G = { bus: null, have: {}, tail: Promise.resolve(), guard: null };
+  function ownKeys() { return isWayland() ? backend().name === "kwin-portal-bridge" && !!globalThis.__cdbKdeGsRebind : !!S.real && !!globalThis.__cdbXKeys; }
+  function loadKeys() {
+    S.custom = {};
+    if (!ownKeys()) return;
+    var saved = {};
+    try { saved = globalThis.__cdbQuickWriteKeys() || {}; } catch (e) {}
+    ROLES.forEach(function (role) {
+      if (typeof saved[role] !== "string" || !saved[role]) return;
+      try { qtKey(saved[role]); S.custom[role] = saved[role]; } catch (e) { log("saved key for " + role + " ignored: " + e.message); }
+    });
+  }
+  function component() { return "claude-quick-write-keys-" + appId(); }
+  function kga(member, signature, body) { return G.bus.call({ dest: KGA, path: "/kglobalaccel", iface: "org.kde.KGlobalAccel", member: member, signature: signature, body: body, timeoutMs: T.REQUEST }); }
+  function letGo(role) { delete G.have[role]; if (S.held === role) endHold(); return !isWayland() ? globalThis.__cdbXKeys.give(role) : !G.bus ? Promise.resolve() : kga("unregister", "ss", [component(), SESSION + role]); }
+  function guardKeys() {
+    if (G.guard) return;
+    G.guard = _cp.spawn("/bin/sh", ["-c", 'cat >/dev/null; for r in talk card dictate; do busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss "$1" "_k_session:$r" || ' +
+      'dbus-send --session --dest=org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel.unregister string:"$1" string:"_k_session:$r"; done', "quick-write-keys-end", component()], { stdio: ["pipe", "ignore", "ignore"], detached: true });
+    G.guard.on("error", function () { G.guard = null; });
+    G.guard.on("exit", function () { G.guard = null; });
+    G.guard.stdin.on("error", function () {});
+    G.guard.unref(); if (G.guard.stdin.unref) G.guard.stdin.unref();
+  }
+  async function openBus() {
+    if (G.bus) return;
+    var bus = new globalThis.__cdbKdeGsRebind.DBus();
+    await bus.connect();
+    bus.onClose = function () { if (G.bus === bus) { G.bus = null; G.have = {}; endHold(); } };
+    bus.onSignal(function (m) {
+      var b = m.body, role = String(b[1]).slice(SESSION.length);
+      // kglobalaccel started anew and knows nothing of ours.
+      if (m.member === "NameOwnerChanged" && b[0] === KGA) { G.have = {}; endHold(); if (b[2]) sendKeys(); }
+      else if (b[0] === component() && G.have[role] && /^globalShortcut(Pressed|Released)$/.test(m.member)) onHold({ key: role, down: m.member === "globalShortcutPressed" });
+    });
+    await bus.addMatch("type='signal',sender='" + KGA + "',interface='" + KGA + ".Component'");
+    await bus.addMatch("type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='" + KGA + "'");
+    G.bus = bus;
+  }
+  // -> "" or why the key is not ours.
+  async function takeKey(role, text) {
+    if (!isWayland()) return globalThis.__cdbXKeys.take(role, text);
+    await openBus();
+    var code = qtKey(text), id = [component(), SESSION + role, "Claude: Quick write", ROLE_NAMES[role]];
+    var other = (await kga("globalShortcutsByKey", "(ai)(i)", [[[code, 0, 0, 0]], [0]])).body[0].filter(function (i) { return i[2] !== id[0]; })[0];
+    if (other) {
+      var app = other[3] || other[2], what = other[1] || other[0];
+      return text + " is already used by " + app + (what === app ? "" : " (" + what + ")") + ". Remove it there or in System Settings > Shortcuts, or pick another key";
+    }
+    guardKeys();
+    await kga("doRegister", "as", [id]);
+    var got = await kga("setShortcutKeys", "asa(ai)u", [id, [[[code, 0, 0, 0]]], 2 | 4]); // SetPresent, NoAutoloading
+    if (JSON.stringify(got.body).indexOf(String(code)) >= 0) return "";
+    await letGo(role);
+    return "KDE did not take " + text;
+  }
+  // Bring kglobalaccel in line with what is wanted now, one run after the other.
+  function syncKeys() {
+    if (!Object.keys(G.have).length && !Object.keys(S.custom).length) return Promise.resolve();
+    return G.tail = G.tail.then(async function () {
+      var want = {};
+      if (on() && S.keys && (!isWayland() || (S.child && !S.child.limited))) ROLES.forEach(function (role, i) { if (S.custom[role] && S.keys[i] !== "off") want[role] = S.custom[role]; });
+      for (var old of Object.keys(G.have)) if (!want[old] || G.have[old].text !== want[old] || G.have[old].why) await letGo(old);
+      for (var role of Object.keys(want)) {
+        if (G.have[role]) continue;
+        var why;
+        try { why = await takeKey(role, want[role]); } catch (e) { why = (isWayland() ? "KDE's shortcut service" : "The X server") + " did not answer"; log("own key: " + e.message); }
+        G.have[role] = { text: want[role], why: why };
+        log("own key " + role + "=" + want[role] + (why ? " refused: " + why : " bound"));
+      }
+      markKeys();
+    }).catch(function (e) { log("own keys: " + e.message); });
+  }
+  function markKeys() {
+    Object.keys(G.have).forEach(function (role) {
+      S.bound = S.bound.filter(function (r) { return r !== role; });
+      delete S.refused[role];
+      if (G.have[role].why) S.refused[role] = G.have[role].why; else S.bound.push(role);
+    });
+  }
+  // Settings: another key for a role, "" for upstream's own. A key that KDE
+  // refuses leaves the old one in place. -> "" or a sentence for the user.
+  async function setKey(role, text) {
+    if (!ownKeys() || HOLD_KEYS[role] !== 1 || typeof text !== "string") return "This desktop has no custom Quick write keys.";
+    if (text) {
+      try { qtKey(text); } catch (e) { return e.message; }
+      var twin = ROLES.filter(function (r) { return r !== role && S.custom[r] === text; })[0];
+      if (twin) return text + " is already the " + ROLE_NAMES[twin] + " key.";
+    }
+    var old = S.custom[role];
+    function put(v) { if (v) S.custom[role] = v; else delete S.custom[role]; return sendKeys(); }
+    await put(text);
+    if (!text || !S.refused[role]) return "";
+    var why = S.refused[role];
+    await put(old);
+    return why + ".";
+  }
+
   // The capabilities Quick write cannot start without -> why it stays off.
   // caps.paste is not one: without the desktop's permission to type, or while it
   // is unknown or pending, probe() calls the field unreadable, and upstream then
@@ -225,7 +352,7 @@
     // removes its binds and rules and ends, also when this process has. A dying
     // app closes stdin too. One that hangs would stay for good, so somebody has to
     // look after this process is gone.
-    try { require("electron").app.on("will-quit", function () { S.started = false; end("app quit"); reap(); }); } catch (e) {}
+    try { require("electron").app.on("will-quit", function () { S.started = false; Object.keys(G.have).forEach(function (r) { letGo(r).catch(function () {}); }); end("app quit"); reap(); }); } catch (e) {}
   }
   // Every helper that is still there GRACE + KILL after the quit is killed, by a
   // small shell of its own; the pid must still be a quick-write helper.
@@ -386,6 +513,7 @@
     if (S.fails >= T.MAX_FAILS) {
       S.parked = true; S.noAt = 0; S.reason = c.name + " failed " + S.fails + " times (" + why + ")";
       log(S.reason + tail + "; Quick write is off until Dictate anywhere is turned off and on again in Settings, or Claude restarts");
+      syncKeys();
       wake(false);
       return;
     }
@@ -550,6 +678,7 @@
       if (!keysOnly) tell({ op: "set-keys", talk: "off", card: "off", dictate: "off" });
     }
     c.ready = false; c.limited = true;
+    syncKeys();
     blocked(c, why); S.bound = []; S.active = 0;
     endHold();
     wake(false);
@@ -611,16 +740,16 @@
     send({ kind: "stray" });
   }
   function onHold(o) {
-    if (!S.child || !S.child.ready) return;
+    if (isWayland() && (!S.child || !S.child.ready)) return;
     if (HOLD_KEYS[o.key] !== 1 || typeof o.down !== "boolean" || !S.started) return;
     if (o.down) {
       if (S.locked) { log("hold " + o.key + " ignored: the screen is locked"); return; }
       if (S.held === o.key) return;
       if (S.held) endHold();
       S.held = o.key; S.strayed = false;
-      pulse(S.child);
+      if (S.child) pulse(S.child);
     } else if (S.held !== o.key) return;
-    else { S.held = null; pulse(S.child); }
+    else { S.held = null; if (S.child) pulse(S.child); }
     log("hold " + o.key + (o.down ? " down" : " up"));
     send({ kind: "hold", key: o.key, down: o.down });
   }
@@ -708,18 +837,27 @@
     S.bound = r && Array.isArray(r.bound) ? r.bound.filter(function (role) { return HOLD_KEYS[role] === 1; }) : [];
     S.refused = {};
     Object.keys(HOLD_KEYS).forEach(function (role) { if (typeof refused[role] === "string") S.refused[role] = clean(refused[role]).slice(0, 500); });
+    markKeys();
   }
   // Every role upstream wants a key for is either bound or refused.
   function keysSettled() {
     return !S.keys || ["talk", "card", "dictate"].every(function (role, i) { return S.keys[i] === "off" || S.bound.indexOf(role) >= 0 || role in S.refused; });
   }
-  function keysOp() { return { op: "set-keys", talk: S.keys[0], card: S.keys[1], dictate: S.keys[2] }; }
+  function keysOp() { var k = ROLES.map(function (role, i) { return S.custom[role] ? "off" : S.keys[i]; }); return { op: "set-keys", talk: k[0], card: k[1], dictate: k[2] }; }
   function sendKeys() {
     var k = S.keys, c = S.child;
+    if (k && !isWayland()) {
+      var op = keysOp();
+      S.real.sableOtterSetKeys(op.talk, op.card, op.dictate);
+      S.bound = []; S.refused = {};
+      return syncKeys();
+    }
     if (!k || !c || !c.ready) return;
-    return ask(c, keysOp(), T.REQUEST).then(function (r) {
+    var own = syncKeys();
+    return ask(c, keysOp(), T.REQUEST).then(async function (r) {
+      await own;
       keysAre(r);
-      once("keys:" + k.join() + JSON.stringify(r), "keys talk=" + k[0] + " card=" + k[1] + " dictate=" + k[2] + " -> bound " + JSON.stringify(r && r.bound) + Object.keys(S.refused).map(function (role) { return ", refused " + role + ": " + S.refused[role]; }).join(""));
+      once("keys:" + k.join() + JSON.stringify(r), "keys talk=" + k[0] + " card=" + k[1] + " dictate=" + k[2] + " -> bound " + JSON.stringify(S.bound) + Object.keys(S.refused).map(function (role) { return ", refused " + role + ": " + S.refused[role]; }).join(""));
     }, function (e) { log("set-keys failed: " + e.message); });
   }
   function rectOf(r) {
@@ -829,6 +967,7 @@
       log("start" + (b.bin ? " (" + b.name + ")" : ": no backend, " + b.why));
       if (!b.bin) { S.reason = b.why; throw new Error(b.why); }
       clearTimeout(S.linger); S.linger = null;
+      loadKeys();
       S.cb = cb; S.started = true; S.parked = false; S.fails = 0; S.held = null; S.swallow = null;
       if (S.child && S.child.greeted) settle(S.child); else launch();
     },
@@ -840,7 +979,7 @@
       log("stop");
       S.started = false; S.cb = null; S.keys = null; S.bound = []; S.refused = {}; S.error = ""; S.swallow = null; S.held = null;
       clearTimeout(S.restart); S.restart = null;
-      swallowOff();
+      swallowOff(); syncKeys();
       tell({ op: "set-keys", talk: "off", card: "off", dictate: "off" });
       wake(false);
       if (S.child && S.child.greeted) settle(S.child);
@@ -892,15 +1031,33 @@
     // Called right before the HUD is shown; hudWindow() sends the owner along.
     sableOtterAttachHud: function (hud, owner) { S.owner = Number(owner); },
   };
+  // X11: claude-native with three calls watched, so that a key of the user's own
+  // can stand in for one of upstream's. Without such a key they change nothing.
+  function nativeX11(real) {
+    S.real = real;
+    globalThis.__cdbXKeys.listen(function (role, what) {
+      if (what === "down" || what === "up") { onHold({ key: role, down: what === "down" }); return; }
+      stray();
+      if (what === "escape") { send({ kind: "swallowed", vk: "escape", down: true }); send({ kind: "swallowed", vk: "escape", down: false }); }
+    });
+    var own = {
+      sableOtterStart: function (cb) { loadKeys(); var r = real.sableOtterStart(cb); S.cb = cb; S.started = true; S.held = null; return r; },
+      sableOtterSetKeys: function (talk, card, dictate) { S.keys = [String(talk), String(card), String(dictate)]; sendKeys(); },
+      sableOtterStop: function () { S.started = false; S.cb = null; S.keys = null; S.held = null; syncKeys(); return real.sableOtterStop(); },
+    };
+    hooks();
+    return new Proxy({}, { get: function (t, k) { return Object.hasOwn(own, k) ? own[k] : real[k]; }, has: function (t, k) { return k in real; } });
+  }
   // Upstream's init gate. Wayland: METHODS plus the REAL ones of claude-native,
-  // or null when nothing here can serve this desktop. X11: the real module.
+  // or null when nothing here can serve this desktop. X11: nativeX11().
   // A claude-native method on neither list (new in an upstream release) throws:
   // it may be X11 code, and a silent call into that would look like success.
   function native(real) {
     var wl = isWayland(), b = wl ? backend() : null;
     log("init: " + (wl ? "Wayland, " + (b.bin ? b.name : "no backend: " + b.why) : "X11, upstream's own native module"));
-    if (!wl) return real;
+    if (!wl) return real && typeof real.sableOtterSetKeys === "function" && globalThis.__cdbXKeys ? nativeX11(real) : real;
     if (!b.bin) { S.reason = b.why; return null; }
+    loadKeys();
     if (!real || typeof real.watchVoiceoverStart !== "function") { S.reason = "claude-native has no microphone functions"; log(S.reason); return null; }
     var o = Object.assign({}, METHODS);
     REAL.forEach(function (k) { if (typeof real[k] === "function") o[k] = function () { return real[k].apply(real, arguments); }; });
@@ -1149,7 +1306,7 @@
   // helper.
   function keyHint(role, upstreamText) {
     if (!isWayland()) return upstreamText;
-    var ok = !!S.caps && S.caps.keys === "modifier" && S.bound.indexOf(role) >= 0;
+    var ok = !S.custom[role] && !!S.caps && S.caps.keys === "modifier" && S.bound.indexOf(role) >= 0;
     if (!ok) once("hint:" + role, "no key hint for " + role + " on this desktop");
     return ok ? upstreamText : "";
   }
@@ -1279,7 +1436,7 @@
     // provided: this module, not upstream's native code, serves the session.
     // usable: null = no helper has looked yet.
     var b = backend(), served = isWayland() && !!b.bin;
-    return { provided: served, usable: !served || (S.parked && S.usable === null) ? false : S.usable, supported: supported, wayland: isWayland(), switchedOff: switchedOff(), backend: b.name, desktop: clean(S.desktop), started: S.started, running: !!(c && c.ready), active: !!(c && c.active), failed: S.parked, temporary: served && S.could && !S.parked && !(c && c.ready) && S.usable !== true, reason: clean(isWayland() && !b.bin ? b.why : S.reason), bound: S.bound.slice(), refused: Object.assign({}, S.refused), error: S.error, axLease: AX_LEASE, locked: S.locked, caps: S.caps ? tidy(S.caps) : null };
+    return { provided: served, usable: !served || (S.parked && S.usable === null) ? false : S.usable, supported: supported, wayland: isWayland(), switchedOff: switchedOff(), backend: b.name, desktop: clean(S.desktop), started: S.started, running: !!(c && c.ready), active: !!(c && c.active), failed: S.parked, temporary: served && S.could && !S.parked && !(c && c.ready) && S.usable !== true, reason: clean(isWayland() && !b.bin ? b.why : S.reason), bound: S.bound.slice(), refused: Object.assign({}, S.refused), keys: (served || !isWayland()) && ownKeys() ? Object.assign({}, S.custom) : null, off: S.keys ? ROLES.filter(function (role, i) { return S.keys[i] === "off"; }) : [], error: S.error, axLease: AX_LEASE, locked: S.locked, caps: S.caps ? tidy(S.caps) : null };
   }
 
   globalThis.__cdbQuickWrite = Object.freeze({
@@ -1292,5 +1449,6 @@
     status: status,
     recheck: recheck,
     runSetup: runSetup,
+    setKey: setKey,
   });
 })();

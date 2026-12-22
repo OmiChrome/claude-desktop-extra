@@ -41,7 +41,10 @@ import regex
 
 const
   EXPECTED_PATCHES = 7
-  MODULE_JS = staticRead("../../js/quick_write_wayland.js")
+  # The second one takes the user's own keys on X11.
+  MODULE_JS =
+    staticRead("../../js/quick_write_wayland.js") &
+    staticRead("../../js/quick_write_x11_keys.js")
   MARKER = "globalThis.__cdbQuickWrite = Object.freeze({"
   STRICT = "\"use strict\";"
   SPLIT = "\n/*__CDB_SPLIT__"

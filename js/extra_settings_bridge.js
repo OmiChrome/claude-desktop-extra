@@ -584,6 +584,10 @@
       }
       return ipcRenderer.invoke("cdb-quick-write:run-setup", id);
     },
+    // "" goes back to upstream's own key; main and the adapter check the key.
+    quickWriteSetKey: function (role, key) {
+      return ipcRenderer.invoke("cdb-quick-write:set-key", String(role), String(key));
+    },
     // Navigate this view to upstream's settings; the page then opens Extra ->
     // Cowork (Linux). The route is fixed on the main side.
     extraOpenSettings: function () {

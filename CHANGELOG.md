@@ -2,6 +2,12 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-23
+
+### Quick write: your own keys (#394)
+
+- **Dictate with Ctrl + Space, or any key you like.** Anthropic offers only Right Ctrl, Right Shift and Right Alt. On X11 and KDE Plasma, Settings -> Desktop app -> Quick write now has a small list beside each key: two suggestions, or press your own. It works for Dictate, Speak and Type. A key another program uses is refused, and nothing changes until you pick one. sway and Hyprland keep Anthropic's keys for now. Guide: [docs/quick-write.md](docs/quick-write.md#your-own-keys).
+
 ## 2026-12-22
 
 ### Computer Use on Umbriel (thanks @ToRvaLDz, #398)

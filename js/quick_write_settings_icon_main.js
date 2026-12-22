@@ -8,11 +8,11 @@
  * not subject to the page's CSP and is scoped to the live document, so it is
  * re-inserted per document with the previous key dropped). The page script
  * installs only in the main view (the one with the cdbExtra bridge).
- * app://localhost (3P) is skipped: Quick write is not offered there. An X11
- * session gets nothing at all: no stylesheet, no page script, no status call.
+ * app://localhost (3P) is skipped: Quick write is not offered there. On X11
+ * the page script draws the key picker only.
  *
  * The page talks to main only through cdb-quick-write:status and
- * cdb-quick-write:recheck (js/extra_settings_main.js, origin-checked).
+ * cdb-quick-write:recheck, :run-setup and :set-key (js/extra_settings_main.js, origin-checked).
  */
 ;/*__CDB_QUICK_WRITE_ICON__*/(function () {
   "use strict";
@@ -62,6 +62,11 @@
     ".cdb-qw-btn:hover{background:var(--cds-fill-ghost-hover,rgba(127,127,127,.14))}",
     ".cdb-qw-btn[aria-disabled=\"true\"]{opacity:.55;cursor:default}",
     ".cdb-qw-bar{display:flex;align-items:center;gap:.5rem;margin-top:.5rem}",
+    ".cdb-qw-pick{display:inline-flex;flex-direction:column;align-items:flex-end;gap:.25rem;flex:none;margin-inline-end:.5rem}",
+    ".cdb-qw-pick>*{max-width:11rem}.cdb-qw-own~*{opacity:.5}",
+    ".cdb-qw-select{padding:.25rem .5rem;border:" + EDGE + ";border-radius:var(--cds-radius--sm,.375rem);background:var(--cds-surface-popover,var(--cds-page-bg,Canvas));color:" + INK + ";font:inherit;font-size:.8125rem;cursor:pointer}",
+    ".cdb-qw-select:focus-visible{" + FOCUS + "}",
+    ".cdb-qw-say{font-size:.75rem;line-height:1.3;text-align:end;color:var(--cds-text-secondary,inherit)}",
     ".cdb-qw-list{margin:.5rem 0 0;padding-inline-start:1.125rem;list-style:disc;color:var(--cds-text-secondary,inherit)}",
     ".cdb-qw-more{margin-top:.375rem}",
     ".cdb-qw-list>li{margin-top:.125rem}",
@@ -85,9 +90,9 @@
   var cssKeys = new WeakMap(); // webContents -> the insertCSS key of the live document
   function inject(wc) {
     try {
-      // On X11 Quick write is Anthropic's own: nothing of ours in the page.
+      // On X11 Quick write is Anthropic's own: the key picker, nothing else.
       var q = globalThis.__cdbQuickWrite;
-      if (!q || !q.isWayland()) return;
+      if (!q || !(q.isWayland() || q.status().keys)) return;
       if (!wc || wc.isDestroyed() || !injectHost(wc.getURL() || "")) return;
       var old = cssKeys.get(wc);
       cssKeys.delete(wc);
