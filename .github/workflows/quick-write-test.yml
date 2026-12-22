@@ -1,0 +1,110 @@
+name: Quick Write Wayland test
+
+# Test-only workflow for fix/quick-write-wayland. Publishes nothing.
+on:
+  push:
+    branches: [ci/quick-write-test]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm python nodejs npm git shellcheck nim nimble zstd asar chromium make jq
+      - uses: actions/checkout@v7
+      - run: nimble install -y regex
+      - run: bash scripts/compile-nim-patches.sh
+      - name: Quick Write harness
+        run: node scripts/tests/linux/test-quick-write-wayland.mjs
+      - name: Full harness suite
+        if: always()
+        run: useradd -m t; chown -R t .; runuser -u t -- bash scripts/run-feature-tests.sh
+      - name: Static checks
+        if: always()
+        run: |
+          git config --global --add safe.directory "$PWD"
+          bash scripts/check-patch-sibling-noop.sh
+          bash scripts/check-site-catalog-sync.sh
+          bash scripts/check-jsonc-template-sync.sh
+      - name: nph formatting
+        if: always()
+        run: |
+          export PATH="$HOME/.nimble/bin:$PATH"
+          nimble install -y nph && nph --check patches/linux/fix_quick_write_wayland.nim || { nph patches/linux/fix_quick_write_wayland.nim; git diff; exit 1; }
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Official .deb (GPG and SHA verified) and the released bridges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p in out rel
+          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 in | tail -1); cp "$DEB" in/claude.deb; ls -la in
+          gh release download -R patrickjaja/claude-desktop-extra -p 'claude-desktop-*-linux.tar.gz' -D rel
+          tar -xzf rel/*.tar.gz -C rel --wildcards '*/resources/*-bridge'
+          find rel -name '*-bridge' -type f -exec cp {} in/ \; ; ls in
+          cp -r scripts patches js packaging baseline in/
+      - name: Patch and package (the release build script)
+        run: |
+          docker run --rm -v "$PWD/in:/input:ro" -v "$PWD/out:/output" archlinux:base-devel bash -c '
+            set -eo pipefail
+            pacman -Syu --noconfirm python nodejs npm git imagemagick shellcheck nim nimble binutils tar zstd xz gnupg asar >/dev/null
+            nimble install -y regex >/dev/null
+            KWIN_PORTAL_BRIDGE_BIN=/input/kwin-portal-bridge X11_BRIDGE_BIN=/input/x11-bridge WLROOTS_BRIDGE_BIN=/input/wlroots-bridge GNOME_PORTAL_BRIDGE_BIN=/input/gnome-portal-bridge \
+            CLAUDE_GPG_VERIFY=0 SKIP_SMOKE_TEST=1 bash /input/scripts/build-patched-tarball.sh /input/claude.deb /output 1' 2>&1 | tee build.log
+          grep -A9 'fix_quick_write_wayland' build.log | head -40
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsync file
+      - run: bash packaging/appimage/build-appimage.sh out/claude-desktop-*-linux.tar.gz ./dist 1
+      - uses: actions/upload-artifact@v7
+        with: { name: tarball, path: out/claude-desktop-*-linux.tar.gz, retention-days: 3 }
+      - uses: actions/upload-artifact@v7
+        with: { name: appimage-x86_64, path: dist/*.AppImage, retention-days: 7 }
+      - name: Smoke test
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro" ubuntu:22.04 bash -c '
+            set -e; export DEBIAN_FRONTEND=noninteractive
+            sh /scripts/apt-install-retry.sh xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libnotify4
+            cp /dist/*.AppImage /tmp/a; chmod +x /tmp/a; cd /tmp; ./a --appimage-extract >/dev/null
+            SKIP_SANDBOX_CHECK=1 bash /scripts/smoke-test.sh /tmp/squashfs-root/usr/lib/claude-desktop/claude'
+
+  kwin:
+    needs: build
+    runs-on: ubuntu-latest
+    container: { image: "archlinux:base-devel", options: "--privileged" }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sc: wayland, want: '"outcome":"inserted"', field: "FINAL 'Hello from Quick Write'", clip: "users old clipboard" }
+          - { sc: twice, want: '"outcome":"inserted"', field: "FINAL 'Hello from Quick WriteHello from Quick Write'", clip: "users old clipboard" }
+          - { sc: escape, want: '"cancelReason":"escape"', field: "FINAL 'Hello from Quick Write'", clip: "users old clipboard" }
+          - { sc: switch, want: '"outcome":"target_changed"', field: "FINAL ''", clip: "" }
+          - { sc: konsole, want: '"outcome":"copied"', field: "", clip: "Hello from Quick Write" }
+          - { sc: shortcut, want: "engine ready", field: "FINAL ''", clip: "users old clipboard" }
+    steps:
+      - run: pacman -Syu --noconfirm kwin xorg-xwayland wl-clipboard gtk3 python-gobject nodejs npm nss alsa-lib konsole kwrite spectacle ttf-dejavu mesa libpipewire dbus at-spi2-core
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: tarball, path: t }
+      - name: Dictate in KWin with the engine from the build
+        run: |
+          kwin_wayland --version
+          tar -xzf t/*.tar.gz -C t; RES=$(dirname "$(find t -name app.asar | head -1)"); RES=$(realpath "$RES")
+          export REPO=$PWD OUT=$PWD/result SC=${{ matrix.sc }} X11_BRIDGE_BIN=$RES/x11-bridge; mkdir -p "$OUT" e; chmod +x "$X11_BRIDGE_BIN"
+          eval "$(python3 -I .github/quick-write-e2e/prepare.py "$RES/app.asar" "$RES/app.asar.unpacked" "$REPO/.github/quick-write-e2e")"
+          (cd e && echo '{}' > package.json && npm i electron@45 >/dev/null 2>&1; npx install-electron >/dev/null 2>&1 || true)
+          export ELECTRON=$PWD/e/node_modules/electron/dist/electron; chmod -R a+rwX "$PWD"
+          useradd -m t; runuser -u t -- env LIMIT=60 KL=40 bash .github/quick-write-e2e/session.sh "$REPO/.github/quick-write-e2e/case.sh" || true
+          cat "$OUT/$SC.log"
+          grep -qF -- '${{ matrix.want }}' "$OUT/$SC.log"
+          [ -z "${{ matrix.field }}" ] || grep -qF -- "${{ matrix.field }}" "$OUT/$SC.log"
+          [ -z "${{ matrix.clip }}" ] || grep -qF -- "clip: ${{ matrix.clip }}" "$OUT/$SC.log"
+          if [ "$SC" = shortcut ]; then ! grep -q OUTCOME "$OUT/$SC.log"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "kwin-${{ matrix.sc }}", path: result, retention-days: 7 }
