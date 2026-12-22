@@ -4,14 +4,25 @@ on:
     branches: [ci/quick-write-x11-keys]
 permissions:
   contents: read
+  actions: read
 jobs:
-  probe:
+  x11:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: { round: [1, 2, 3] }
+      matrix:
+        include:
+          - { name: probe 1, env: "-e PROBE=1" }
+          - { name: probe 2, env: "-e PROBE=1" }
+          - { name: engine 1, env: "-e ENGS=patched" }
+          - { name: engine 2, env: "-e ENGS=patched" }
+    name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: tarball, path: t, run-id: 51170643195, github-token: "${{ github.token }}" }
       - run: |
+          mkdir -p deb pristine
+          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 deb | tail -1); dpkg-deb -x "$DEB" pristine
           sudo modprobe uinput || { sudo apt-get update -qq; sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"; sudo modprobe uinput; }
-          docker run --rm --privileged -e PROBE=1 -v /dev:/dev -v "$PWD:/w" archlinux:base-devel bash /w/.github/quick-write-e2e/x11-all.sh
+          docker run --rm --privileged ${{ matrix.env }} -v /dev:/dev -v "$PWD:/w" archlinux:base-devel bash /w/.github/quick-write-e2e/x11-all.sh

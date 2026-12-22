@@ -2,7 +2,7 @@
 # runs in the Arch container of quick-write-x11.yml
 pacman -Syu --noconfirm xorg-server xf86-video-dummy xf86-input-evdev openbox gtk3 python-gobject nodejs npm xorg-setxkbmap libxtst nss alsa-lib konsole ttf-dejavu mesa libpipewire dbus at-spi2-core imagemagick wl-clipboard glib2 >/dev/null || exit 1
 export REPO=/w OUT=/w/result FIFO=/tmp/keys D=/w/.github/quick-write-e2e; mkdir -p $OUT /tmp/e; mkfifo $FIFO; chmod -R a+rwX /w; chmod a+rw $FIFO
-[ -n "$PROBE" ] || { (cd /tmp/e && echo '{}' > package.json && npm i electron@45 >/dev/null 2>&1; npx install-electron >/dev/null 2>&1); export ELECTRON=/tmp/e/node_modules/electron/dist/electron; ls $ELECTRON || exit 1; }
+{ (cd /tmp/e && echo '{}' > package.json && npm i electron@45 >/dev/null 2>&1; npx install-electron >/dev/null 2>&1); export ELECTRON=/tmp/e/node_modules/electron/dist/electron; ls $ELECTRON || exit 1; }
 before=$(ls /dev/input 2>/dev/null); python3 $D/uinput.py $FIFO & sleep 2
 EV=$(for e in /sys/class/input/event*; do grep -qx cdb-test-keyboard $e/device/name && echo /dev/input/$(basename $e); done | head -1); echo "keyboard: $EV"; [ -n "$EV" ] || exit 1
 [ -e "$EV" ] || { mkdir -p /dev/input; mknod $EV c $(tr : ' ' < /sys/class/input/$(basename $EV)/dev); }
@@ -11,7 +11,7 @@ Xorg :77 -config /tmp/xorg.conf -noreset -ac -novtswitch -sharevts -logfile $OUT
 useradd -m t; bad=0
 [ -n "$PROBE" ] && { export DISPLAY=:77; setxkbmap -rules evdev -model pc105 -layout us; node $D/x11probe.js; exit $?; }
 P=$(dirname $(find /w/pristine -name app.asar | head -1)); tar -xzf /w/t/*.tar.gz -C /w/t; N=$(dirname $(find /w/t -name app.asar | head -1)); chmod -R a+rwX /w
-for ENG in upstream patched; do
+for ENG in ${ENGS:-upstream patched}; do
   [ $ENG = upstream ] && { R=$P; X=pristine; export PRISTINE=1; } || { R=$N; X=; unset PRISTINE; }
   eval "$(python3 -I $D/prepare.py $R/app.asar $R/app.asar.unpacked $D $X)"; chmod -R a+rwX $D; export X11_BRIDGE_BIN=$N/x11-bridge
   for SC in dictate twice escape konsole shortcut; do
@@ -20,6 +20,7 @@ for ENG in upstream patched; do
     echo "== $ENG $SC"; cat $OUT/$SC-$ENG.log | cut -c1-240
   done
 done
+if [ -z "$ENGS" ]; then
 echo "=== compare"
 norm() { grep -oE '"outcome":"[a-z_]+"|"cancelReason":"[a-z]+"|"insertMethod":"[a-z]+"|^clip:.*|^FINAL.*' $1; }
 for SC in dictate twice escape konsole shortcut; do
@@ -27,6 +28,7 @@ for SC in dictate twice escape konsole shortcut; do
   if [ "$a" = "$b" ] && [ -n "$a" ]; then echo "SAME $SC: $(echo $b)"; else echo "DIFF $SC: upstream [$(echo $a)] patched [$(echo $b)]"; bad=1; fi
 done
 grep -q "FINAL 'Hello from Quick Write'" $OUT/dictate-patched.log || { echo "patched engine did not type on X11"; bad=1; }
+fi
 # keys of the user's own: Xorg, openbox, a hardware keyboard, the real native module
 for SC in own own-late own-escape own-talk own-live own-stray; do
   export SC ENG=patched; H=$(mktemp -d /tmp/h.XXXX); mkdir $H/run; chown -R t $H; chmod 700 $H/run
