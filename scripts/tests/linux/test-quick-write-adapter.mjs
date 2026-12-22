@@ -919,6 +919,7 @@ async function main() {
     eq("X11 without an own key: the same calls in the same order, no helper", [w.real.map((c) => c[0]), w.keyCalls(), w.X.have, w.kids.length], [["sableOtterStart", "sableOtterSetKeys"], ["right-control+right-shift", "right-option", "right-control"], {}, 0]);
     ok(w.a.sableOtterProbe === w.native.sableOtterProbe && w.a.watchVoiceoverStart === w.native.watchVoiceoverStart && w.a.nope === undefined && "sableOtterPaste" in w.a, "... every other method is claude-native's own");
     eq("X11: a key set while running", [await w.qw.setKey("dictate", "Ctrl+Space"), w.X.have, w.keyCalls()], ["", { dictate: "Ctrl+Space" }, ["right-control+right-shift", "right-option", "off"]]);
+    eq("... named by no hint, the others by upstream's", [w.qw.keyHint("dictate", "x"), w.qw.keyHint("talk", "x")], ["", "x"]);
     w.X.on("dictate", "down"); w.X.on("dictate", "escape"); w.X.on("dictate", "up");
     eq("... hold, Escape, release", w.events.map((e) => e.kind + (e.vk || e.key || "") + (e.down ?? "")), ["holddictatetrue", "stray", "swallowedescapetrue", "swallowedescapefalse", "holddictatefalse"]);
     eq("... and back", [await w.qw.setKey("dictate", ""), w.X.have, w.keyCalls()[2]], ["", {}, "right-control"]);
@@ -1441,6 +1442,15 @@ async function realController() {
     await w.dictate();
     eq("X11: inserted through claude-native and Electron's clipboard", [w.out[0]?.outcome, w.real.filter((r) => /Paste|Copy/.test(r[0])).map((r) => r[0]), w.electron.clipboard.log.includes("readText")], ["inserted", ["sableOtterCopy", "sableOtterPaste"], true]);
     eq("... upstream's HUD title, no helper", [w.win.options.title, w.kids.length], ["Claude", 0]);
+  }
+  {
+    const X = { have: {} };
+    const w = await app({ env: { XDG_SESSION_TYPE: "x11" }, globals: { __cdbQuickWriteKeys: () => ({ dictate: "Ctrl+Space" }), __cdbXKeys: { listen: (f) => { X.on = f; }, take: async (r, t) => { X.have[r] = t; return ""; }, give: async (r) => { delete X.have[r]; } } } });
+    await sleep(5);
+    eq("X11, an own key: upstream's controller has it taken", [X.have, w.real.filter((r) => r[0] === "sableOtterSetKeys").pop()], [{ dictate: "Ctrl+Space" }, ["sableOtterSetKeys", "right-control+right-shift", "right-option", "off"]]);
+    w.hold = (key, down) => X.on(key, down ? "down" : "up");
+    await w.dictate();
+    eq("... and dictates with it", [w.out[0]?.outcome, w.xtext], ["inserted", "hello world"]);
   }
   // The hint after a dictation, as upstream's HUD page gets it.
   const chord = { hello: { ev: "ready", proto: 1, desktop: "gnome", caps: { keys: "chord", stray: true, swallow: true, clipboard: true, hud: "managed", window: true, field: true } } };

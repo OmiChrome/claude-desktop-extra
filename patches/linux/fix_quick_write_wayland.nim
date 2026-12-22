@@ -8,13 +8,15 @@
 # controller js/quick_write_wayland.js instead (a `<bridge> quick-write` child
 # for keys, focus, field probe, paste and clipboard; microphone and speech stay
 # with claude-native). Upstream's own Wayland test stays the condition
-# everywhere, so an X11 session runs upstream's code with upstream's objects.
+# everywhere, so an X11 session runs upstream's code with upstream's objects. The
+# one exception is a key of the user's own (js/quick_write_x11_keys.js).
 #
 # Sub-patches (names as of v19.39161.7):
 #   A  init gate, controller chunk, initSableOtterLinux:
 #        if(t.Lnn()){<log "Wayland session; not starting">;return}let e=t.aSn(),
-#      On Wayland the native object is __cdbQuickWrite.native(<claude-native>);
-#      null (no backend for this desktop) keeps upstream's refusal.
+#      The native object is __cdbQuickWrite.native(<claude-native>); null (no
+#      backend for this Wayland desktop) keeps upstream's refusal. On X11 it is
+#      claude-native itself, with its three key calls watched.
 #   B  Settings gate, main chunk: `if(Sv())return{status:"unavailable"};` goes;
 #      after upstream's account and rollout checks the answer comes from
 #      __cdbQuickWrite.available() on Wayland, from claude-native on X11.
@@ -77,7 +79,7 @@ const
   GATE_OLD =
     re2"""if\(([\w$]+)\.([\w$]+)\(\)\)\{([\w$]+)\.([\w$]+)\.info\((["`])\[sableOtter\] Wayland session; not starting["`]\);return\}let ([\w$]+)=([\w$]+)\.([\w$]+)\(\),([\w$]+)=([\w$]+)\?\.sableOtterPaste;"""
   GATE_NEW =
-    re2"""let cdbQwNative=[\w$]+\.[\w$]+\(\)\?globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\):null;if\([\w$]+\.[\w$]+\(\)&&!cdbQwNative\)\{[\w$]+\.[\w$]+\.info\(["`]\[sableOtter\] Wayland session; not starting["`]\);return\}let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;"""
+    re2"""let cdbQwNative=globalThis\.__cdbQuickWrite\.native\([\w$]+\.[\w$]+\(\)\);if\([\w$]+\.[\w$]+\(\)&&!cdbQwNative\)\{[\w$]+\.[\w$]+\.info\(["`]\[sableOtter\] Wayland session; not starting["`]\);return\}let [\w$]+=cdbQwNative\|\|[\w$]+\.[\w$]+\(\),[\w$]+=[\w$]+\?\.sableOtterPaste;"""
   # Groups: 0 Wayland test, 1 answer, 2 account check, 3 its argument,
   # 4 answer, 5 native getter, 6 answer, 7 answer.
   SETTINGS_OLD =
@@ -232,11 +234,10 @@ proc apply*(input: string): string =
       same("A init gate (native local)", g[5], g[9])
       let wayland = g[0] & "." & g[1] & "()"
       let native = g[0] & "." & g[7] & "()"
-      "let " & LOCAL & "=" & wayland & "?globalThis.__cdbQuickWrite.native(" & native &
-        "):null;if(" & wayland & "&&!" & LOCAL & "){" & g[0] & "." & g[3] & ".info(" &
-        g[4] & "[sableOtter] Wayland session; not starting" & g[4] & ");return}let " &
-        g[5] & "=" & LOCAL & "||" & native & "," & g[8] & "=" & g[9] &
-        "?.sableOtterPaste;",
+      "let " & LOCAL & "=globalThis.__cdbQuickWrite.native(" & native & ");if(" & wayland &
+        "&&!" & LOCAL & "){" & g[0] & "." & g[3] & ".info(" & g[4] &
+        "[sableOtter] Wayland session; not starting" & g[4] & ");return}let " & g[5] & "=" &
+        LOCAL & "||" & native & "," & g[8] & "=" & g[9] & "?.sableOtterPaste;",
   )
   inc patchesApplied
 

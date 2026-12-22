@@ -33,10 +33,10 @@ for SC in own own-escape own-talk own-live own-stray; do
   echo "== $SC"; cat $OUT/$SC-patched.log | cut -c1-240
 done
 want() { grep -qE -- "$2" $OUT/$1-patched.log || { echo "MISSING $1: $2"; bad=1; }; }
-want own "FINAL 'Hello from Quick WriteHello from Quick Write'"; want own 'clip: users old clipboard'
-want own-escape '"cancelReason":"escape"'; want own-escape "FINAL 'Hello from Quick Write'"
+want own "FINAL 'Hello from Quick Write Hello from Quick Write'"; want own 'clip: users old clipboard'
+want own-escape '"outcome":"cancelled"'; want own-escape "FINAL 'Hello from Quick Write'"
 want own-talk 'hold tell true'; want own-talk 'hold tell false'; want own-talk "FINAL 'Hello from Quick Write'"
 want own-live "setKey dictate=F9 -> ..$"; want own-live "FINAL 'Hello from Quick Write'"
 want own-stray "FINAL ''"; grep -q '"inserted"' $OUT/own-stray-patched.log && bad=1
-export DISPLAY=:77; node $D/x11probe.js || bad=1
+export DISPLAY=:77; setxkbmap -rules evdev -model pc105 -layout us; node $D/x11probe.js || bad=1
 exit $bad

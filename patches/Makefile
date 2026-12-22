@@ -79,7 +79,7 @@ linux/fix_keep_awake_linux: ../js/keep_awake_inhibit.js
 
 linux/fix_quick_entry_kde_portal_rebind: ../js/kde_global_shortcuts_rebind.js
 
-linux/fix_quick_write_wayland: ../js/quick_write_wayland.js
+linux/fix_quick_write_wayland: ../js/quick_write_wayland.js ../js/quick_write_x11_keys.js
 
 linux/fix_renderer_clean_exit_reload: ../js/renderer_clean_exit.js
 

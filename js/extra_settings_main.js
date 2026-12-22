@@ -647,6 +647,17 @@
     };
   }
 
+  // --- Quick write: own keys -----------------------------------------------
+  // The user's own keys, {role: "Ctrl+Space"}, KDE Plasma and X11. The adapter
+  // checks a key and reads them here at every start; the .jsonc wins and locks
+  // the choice.
+  var __cdbEx_QW_KEYS = "quickWriteKeys";
+  function __cdbEx_qwKeys() {
+    var p = __cdbEx_paths(), jsonc = __cdbEx_readFileKey(p.jsonc, __cdbEx_QW_KEYS);
+    return { value: __cdbEx_qwObj(jsonc) || __cdbEx_qwObj(__cdbEx_readFileKey(p.json, __cdbEx_QW_KEYS)) || {}, locked: !!__cdbEx_qwObj(jsonc) };
+  }
+  if (process.platform === "linux") globalThis.__cdbQuickWriteKeys = function () { return __cdbEx_qwKeys().value; };
+
   // An id may only be written if the catalog knows it (or we force it on Linux
   // ourselves) - remote code cannot invent flag ids to persist.
   function __cdbEx_knownId(id) {
@@ -2974,15 +2985,6 @@
     return v;
   }
 
-  // The user's own keys, {role: "Ctrl+Space"}, KDE Plasma and X11. The adapter
-  // checks a key and reads them here at every start; the .jsonc wins and locks
-  // the choice.
-  var __cdbEx_QW_KEYS = "quickWriteKeys";
-  function __cdbEx_qwKeys() {
-    var p = __cdbEx_paths(), jsonc = __cdbEx_readFileKey(p.jsonc, __cdbEx_QW_KEYS);
-    return { value: __cdbEx_qwObj(jsonc) || __cdbEx_qwObj(__cdbEx_readFileKey(p.json, __cdbEx_QW_KEYS)) || {}, locked: !!__cdbEx_qwObj(jsonc) };
-  }
-  if (process.platform === "linux") globalThis.__cdbQuickWriteKeys = function () { return __cdbEx_qwKeys().value; };
   function __cdbEx_qwSetKey(role, key) {
     var q = globalThis.__cdbQuickWrite;
     if (!q || typeof q.setKey !== "function" || !__cdbEx_qwHas(__cdbEx_QW_ROLES, role) || typeof key !== "string" || key.length > 40) {

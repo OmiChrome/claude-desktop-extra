@@ -22,6 +22,8 @@ Right Ctrl is hard to reach with one hand. On X11 and on KDE Plasma every mode c
 
 Hold the key while you speak, as before. While Quick write is on, the key belongs to Claude and does nothing else in your apps. A key that another program already uses is refused; on KDE the message names the program. Ctrl + A, C, V, X and Z cannot be used.
 
+Esc cancels a dictation. On X11 any other key does too.
+
 On sway and Hyprland the keys are Anthropic's for now.
 
 The choice is saved as `quickWriteKeys` in `claude-desktop-extra.json`, for example `{ "dictate": "Ctrl+Space", "talk": "Ctrl+Shift+Space" }`. In the `.jsonc` it wins and locks the lists.

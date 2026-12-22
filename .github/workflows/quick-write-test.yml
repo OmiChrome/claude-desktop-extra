@@ -16,6 +16,12 @@ jobs:
       - uses: actions/checkout@v7
       - run: bash scripts/compile-nim-patches.sh
       - run: bash scripts/run-feature-tests.sh
+      - name: The adapter with upstream's real controller
+        if: always()
+        run: |
+          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 deb | tail -1); dpkg-deb -x "$DEB" tmp/extract
+          npx -y @electron/asar extract tmp/extract/usr/lib/claude-desktop/resources/app.asar tmp/app.asar.contents
+          node scripts/tests/linux/test-quick-write-adapter.mjs | tee a.log | grep -E 'FAIL|SKIP|own key|checks'; tail -1 a.log | grep -q ' 0 failed'
       - if: always()
         run: bash scripts/check-patch-sibling-noop.sh && bash scripts/check-jsonc-template-sync.sh && bash scripts/check-site-catalog-sync.sh
 
@@ -65,12 +71,12 @@ jobs:
       matrix:
         include:
           - { sc: wayland, want: '"outcome":"copied"' }
-          - { sc: escape, want: '"cancelReason":"escape"' }
+          - { sc: escape, want: '"outcome":"cancelled"' }
           - { sc: shortcut, want: 'engine ready' }
           - { sc: own, want: '"outcome":"copied"' }
-          - { sc: own-escape, want: '"cancelReason":"escape"' }
-          - { sc: own-talk, want: 'hold tell false' }
-          - { sc: own-live, want: 'setKey dictate=F9 -> ""' }
+          - { sc: own-escape, want: '"outcome":"cancelled"' }
+          - { sc: own-talk, want: 'hold tell false|hold talk up' }
+          - { sc: own-live, want: '"outcome":"copied"' }
     steps:
       - run: pacman -Syu --noconfirm kwin xorg-xwayland wl-clipboard gtk3 python-gobject nodejs npm nss alsa-lib konsole kwrite spectacle ttf-dejavu mesa libpipewire dbus at-spi2-core
       - uses: actions/checkout@v7

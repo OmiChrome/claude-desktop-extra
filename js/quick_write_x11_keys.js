@@ -14,10 +14,11 @@
   var _path = require("path");
 
   var TIMEOUT = 2000;
-  var SHIFT = 1, LOCK = 2, CTRL = 4, ALT = 8, NUM = 16, META = 64;
+  var SHIFT = 1, LOCK = 2, CTRL = 4, ALT = 8, NUM = 16, META = 64, MOD5 = 128;
   var MODS = { Ctrl: CTRL, Alt: ALT, Shift: SHIFT, Meta: META };
-  // Num Lock and Caps Lock are modifiers to a grab: one grab for each state.
-  var LOCKS = [0, LOCK, NUM, LOCK | NUM];
+  // Num Lock, Caps Lock and, on some keyboards, the second layout are modifiers to
+  // a grab: one grab for each state.
+  var LOCKS = [0, 1, 2, 3, 4, 5, 6, 7].map(function (n) { return (n & 1 ? LOCK : 0) | (n & 2 ? NUM : 0) | (n & 4 ? MOD5 : 0); });
   var SYMS = { Space: 0x20, Insert: 0xff63, Delete: 0xffff, Pause: 0xff13, Home: 0xff50, End: 0xff57, Left: 0xff51, Up: 0xff52, Right: 0xff53, Down: 0xff54, PageUp: 0xff55, PageDown: 0xff56, ScrollLock: 0xff14, Menu: 0xff67 };
   var ESCAPE = 0xff1b;
   function keysym(key) {

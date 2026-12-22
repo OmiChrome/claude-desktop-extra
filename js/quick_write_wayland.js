@@ -12,7 +12,7 @@
   // init gate, its Settings gate, its clipboard calls and its HUD window here.
   //
   // X11 session: clipboard() is Electron's own object, hudWindow() is upstream's
-  // own window with its own options, native() passes every call to the real
+  // own window with its own options, native() passes the calls to the real
   // module (see nativeX11), and no process is ever spawned.
   //
   // Rules kept here:
@@ -181,13 +181,14 @@
   }
   // ── the user's own keys (KDE Plasma, X11) ─────────────────────────────────
   // Upstream offers the right-hand modifiers only. Here a role can have any
-  // chord instead ("Ctrl+Space"). X11: js/quick_write_x11_keys.js takes it, and
-  // everything else stays with claude-native (see nativeX11). KDE: a session shortcut in kglobalaccel, which
-  // reports press and release and keeps the key from the app under it, like the
-  // helper's Escape during a dictation (src/quick_write/swallow.rs in
-  // kwin-portal-bridge). The helper is told "off" for that role. Upstream's Off
-  // stays off. kglobalaccel keeps a key whose program died, and that key would be
-  // dead everywhere: a small shell outlives this process and gives it back.
+  // chord instead ("Ctrl+Space"); whoever listens for upstream's keys is told
+  // "off" for that role, and upstream's own Off stays off.
+  // X11: js/quick_write_x11_keys.js takes the key (see nativeX11).
+  // KDE: a session shortcut in kglobalaccel, which reports press and release and
+  // keeps the key from the app under it, like the helper's Escape during a
+  // dictation (src/quick_write/swallow.rs in kwin-portal-bridge). kglobalaccel
+  // keeps a key whose program died, and that key would be dead everywhere: a small
+  // shell outlives this process and gives it back.
   var KGA = "org.kde.kglobalaccel", SESSION = "_k_session:";
   var ROLES = ["talk", "card", "dictate"]; // the order of sableOtterSetKeys
   var ROLE_NAMES = { talk: "Speak", card: "Type", dictate: "Dictate" };
@@ -264,7 +265,7 @@
     await letGo(role);
     return "KDE did not take " + text;
   }
-  // Bring kglobalaccel in line with what is wanted now, one run after the other.
+  // Bring the desktop in line with what is wanted now, one run after the other.
   function syncKeys() {
     if (!Object.keys(G.have).length && !Object.keys(S.custom).length) return Promise.resolve();
     return G.tail = G.tail.then(async function () {
@@ -288,8 +289,8 @@
       if (G.have[role].why) S.refused[role] = G.have[role].why; else S.bound.push(role);
     });
   }
-  // Settings: another key for a role, "" for upstream's own. A key that KDE
-  // refuses leaves the old one in place. -> "" or a sentence for the user.
+  // Settings: another key for a role, "" for upstream's own. A key that is
+  // refused leaves the old one in place. -> "" or a sentence for the user.
   async function setKey(role, text) {
     if (!ownKeys() || HOLD_KEYS[role] !== 1 || typeof text !== "string") return "This desktop has no custom Quick write keys.";
     if (text) {
@@ -1305,8 +1306,9 @@
   // = do not name it: keys picked in the desktop's own dialog, refused, no
   // helper.
   function keyHint(role, upstreamText) {
+    if (S.custom[role]) return "";
     if (!isWayland()) return upstreamText;
-    var ok = !S.custom[role] && !!S.caps && S.caps.keys === "modifier" && S.bound.indexOf(role) >= 0;
+    var ok = !!S.caps && S.caps.keys === "modifier" && S.bound.indexOf(role) >= 0;
     if (!ok) once("hint:" + role, "no key hint for " + role + " on this desktop");
     return ok ? upstreamText : "";
   }

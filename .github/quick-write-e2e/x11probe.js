@@ -28,6 +28,7 @@ const keys=async(...a)=>{ev=[];execFileSync('python3',['/w/.github/quick-write-e
  eq('letter',await K.take('talk','Ctrl+Alt+Z'),'');eq('us z=52',await keys('+37','+64','+52','w50','-52','-64','-37'),['talk:down','talk:up']);
  spawnSync('setxkbmap',['de']);await sleep(900);eq('de z=29',await keys('+37','+64','+29','w50','-29','-64','-37'),['talk:down','talk:up']);eq('de y silent',await keys('+37','+64','+52','-52','-64','-37'),[]);
  spawnSync('setxkbmap',['ru,us']);await sleep(900);eq('ru,us z=52',await keys('+37','+64','+52','w50','-52','-64','-37'),['talk:down','talk:up']);
+ spawnSync('setxkbmap',['us,ru']);await sleep(900);eq('second layout active',await keys('g1','+37','+65','w100','-65','-37','+37','+64','+52','w50','-52','-64','-37','g0'),['dictate:down','dictate:up','talk:down','talk:up']);
  ev=[];execFileSync('python3',['/w/.github/quick-write-e2e/xt.py','+37','+65']);await sleep(100);await K.give('dictate');eq('given back while held',ev,['dictate:down','dictate:up']);execFileSync('python3',['/w/.github/quick-write-e2e/xt.py','-65','-37']);
  await K.give('talk');await K.give('card');eq('again after all given',await K.take('dictate','Ctrl+Space'),'');eq('works',await keys('+37','+65','w100','-65','-37'),['dictate:down','dictate:up']);
  console.log(bad?'BAD':'ALL OK');process.exit(bad)})().catch(e=>{console.log('ERR',e);process.exit(1)});

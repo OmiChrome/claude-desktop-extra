@@ -203,7 +203,7 @@
       "sites": 1,
       "reason": "Issue #394 (fix_quick_write_wayland A): reached on Wayland only when our native object is null, that is on a desktop without a usable bridge, where Quick write really does not start.",
       "verify": {
-        "regex": "let cdbQwNative=([\\w$]+\\.[\\w$]+)\\(\\)\\?globalThis\\.__cdbQuickWrite\\.native\\([\\w$]+\\.[\\w$]+\\(\\)\\):null;if\\(\\1\\(\\)&&!cdbQwNative\\)\\{[\\w$]+\\.[\\w$]+\\.info\\([\"`]\\[sableOtter\\] Wayland session; not starting[\"`]\\);return\\}",
+        "regex": "let cdbQwNative=globalThis\\.__cdbQuickWrite\\.native\\([\\w$]+\\.[\\w$]+\\(\\)\\);if\\([\\w$]+\\.[\\w$]+\\(\\)&&!cdbQwNative\\)\\{[\\w$]+\\.[\\w$]+\\.info\\([\"`]\\[sableOtter\\] Wayland session; not starting[\"`]\\);return\\}",
         "count": 1
       }
     },

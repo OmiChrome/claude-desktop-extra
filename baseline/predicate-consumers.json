@@ -635,12 +635,6 @@
     },
     {
       "predicate": "isWaylandSession",
-      "shape": "let cdbQwNative=@@\\(\\)\\?globalThis\\.__cdbQuickWrite\\.native\\([\\w$]+\\.[\\w$]+\\(\\)\\):null;",
-      "consumers": 1,
-      "reason": "Issue #394 (fix_quick_write_wayland A): on Wayland Quick write starts on our native object (js/quick_write_wayland.js); this test picks it."
-    },
-    {
-      "predicate": "isWaylandSession",
       "shape": "if\\(@@\\(\\)&&!cdbQwNative\\)\\{[\\w$]+\\.[\\w$]+\\.info\\([\"`]\\[sableOtter\\] Wayland session; not starting[\"`]\\);return\\}",
       "consumers": 1,
       "reason": "Issue #394 (fix_quick_write_wayland A): on Wayland Quick write starts on our native object (js/quick_write_wayland.js); upstream's refusal stays only for a desktop without a usable bridge, where it is true."
