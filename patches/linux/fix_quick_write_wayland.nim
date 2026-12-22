@@ -18,11 +18,12 @@
 #   C  the insert's clipboard check reads the system clipboard on Wayland
 #   D  "copied" result while a request is open: writes the system clipboard
 #   E  "copied" result otherwise (copyOut): the same
+#   F  no "Hold <keys> to change it" after a dictation: that key is off on Wayland
 # On X11 and on every desktop but Plasma 6 the module passes upstream's values
 # through. The shared Wayland predicate itself is not touched, and neither are
 # upstream's account, plan and organization checks.
 #
-# Break risk: MEDIUM - five regexes on Quick Write's code, each anchored on an
+# Break risk: MEDIUM - six regexes on Quick Write's code, each anchored on an
 # un-minified name or message. Reuses the D-Bus client of
 # fix_quick_entry_kde_portal_rebind.nim at run time.
 
@@ -32,7 +33,7 @@ import regex
 const MAIN_JS = staticRead("../../js/quick_write_wayland.js")
 const MARKER = "__CDB_QUICK_WRITE_WAYLAND__"
 const HOOK = "globalThis.__cdbQuickWrite"
-const EXPECTED_PATCHES = 6 # M, A, B, C, D, E
+const EXPECTED_PATCHES = 7 # M, A, B, C, D, E, F
 
 type SubPatch = object
   name: string
@@ -96,6 +97,15 @@ let subPatches = [
     ),
     build: proc(s: string, m: RegexMatch2): string =
       s[m.group(0)] & HOOK & ".writeText(" & s[m.group(1)] & "," & s[m.group(2)] & ")",
+  ),
+  SubPatch(
+    name: "F change-it hint",
+    pristine: re2("""(this\.config\.dictateHint&&)(![\w$]+\.own\?\.temporary&&)"""),
+    patched: re2(
+      """this\.config\.dictateHint&&!globalThis\.__cdbQuickWrite\.supported\(\)&&![\w$]+\.own\?\.temporary&&"""
+    ),
+    build: proc(s: string, m: RegexMatch2): string =
+      s[m.group(0)] & "!" & HOOK & ".supported()&&" & s[m.group(1)],
   ),
 ]
 

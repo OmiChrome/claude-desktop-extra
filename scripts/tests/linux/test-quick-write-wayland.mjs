@@ -53,7 +53,7 @@ try {
   section("patch application");
   const FIXTURE = [
     `"use strict";async function L2a(){if($g())return{status:"unavailable"};{if(xv())return{status:"unavailable"};let e=await IU(Tza);return e.status==="supported"?await(ls()?.sableOtterAvailable?.())?e:{status:"unavailable"}:e}}`,
-    `class Re{async a(e,n){await(this.state.kind==="idle"?this.copyOut(e,n):i.clipboard.writeText(e)),this.emit()}async insert(e){let u=async e=>{if(this.platform.copy?this.platform.copy(e):await i.clipboard.write([]),await i.clipboard.readText()!==e)throw Error("clipboard write did not round-trip")}}async copyOut(e,t){await i.clipboard.writeText(e),this.flash({})}}`,
+    `class Re{async a(e,n){await(this.state.kind==="idle"?this.copyOut(e,n):i.clipboard.writeText(e)),this.emit()}async insert(e){let u=async e=>{if(this.platform.copy?this.platform.copy(e):await i.clipboard.write([]),await i.clipboard.readText()!==e)throw Error("clipboard write did not round-trip")}}async copyOut(e,t){await i.clipboard.writeText(e),this.flash({})}showLanded(e,t){if(t.dictation){let e=this.config.dictateHint&&!t.own?.temporary&&[this.config.holdTalk,this.config.holdCard].find((e=>e!=="off"));this.hud.show(e)}}}`,
     `function rt(){if(t.Inn()){t.qCn.info("[sableOtter] Wayland session; not starting");return}let e=t.rSn(),r=e?.sableOtterPaste;if(!e?.sableOtterStart||!r)return;}`,
   ].join("\n");
   const file = join(work, "index.js");
@@ -68,6 +68,7 @@ try {
     ["B native module wrapped", `let e=globalThis.__cdbQuickWrite.native(t.rSn()),r=e?.sableOtterPaste;`],
     ["C clipboard check", `await globalThis.__cdbQuickWrite.readText(i.clipboard)!==e)throw Error(`],
     ["D copied, request open", `:globalThis.__cdbQuickWrite.writeText(i.clipboard,e)),this.emit()`],
+    ["F no hint for a key that is off", `this.config.dictateHint&&!globalThis.__cdbQuickWrite.supported()&&!t.own?.temporary&&[`],
     ["E copyOut", `async copyOut(e,t){await globalThis.__cdbQuickWrite.writeText(i.clipboard,e),this.flash(`],
   ]) check(name, first.text.includes(text), true);
   check("patched fixture passes node --check", spawnSync(process.execPath, ["--check", file]).status, 0);
