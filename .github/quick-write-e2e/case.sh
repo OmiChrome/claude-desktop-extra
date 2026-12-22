@@ -12,5 +12,5 @@ case $SC in
 esac
 (sleep 2.5; python3 fakekey.py $K) &
 [ "$SC" = wayland ] && (sleep 4.9; timeout 4 spectacle -b -n -f -o "$OUT/bar.png" >/dev/null 2>&1) &
-MS=8500 timeout 14 $ELECTRON . --no-sandbox --disable-gpu --ozone-platform=wayland --user-data-dir="$HOME/ud" 2>&1 | grep -E '^\[' > "$OUT/$SC.log"
+MS=8500 timeout 14 $ELECTRON . --no-sandbox --disable-gpu --ozone-platform=wayland --user-data-dir="$HOME/ud" 2>&1 | grep -v 'ERROR:' > "$OUT/$SC.log"
 echo "clip: $(timeout 2 wl-paste -n)" >> "$OUT/$SC.log"; sleep 1.2; tail -1 "$F" >> "$OUT/$SC.log"

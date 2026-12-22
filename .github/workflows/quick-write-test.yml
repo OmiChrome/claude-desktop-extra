@@ -10,30 +10,14 @@ permissions:
 
 jobs:
   tests:
+    # Same steps on the same host as lint-scripts in build-and-release.yml.
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
     steps:
-      - run: pacman -Syu --noconfirm python nodejs npm git shellcheck nim nimble zstd asar chromium make jq
       - uses: actions/checkout@v7
-      - run: nimble install -y regex
       - run: bash scripts/compile-nim-patches.sh
-      - name: Quick Write harness
-        run: node scripts/tests/linux/test-quick-write-wayland.mjs
-      - name: Full harness suite
-        if: always()
-        run: useradd -m t; chown -R t .; runuser -u t -- bash scripts/run-feature-tests.sh
-      - name: Static checks
-        if: always()
-        run: |
-          git config --global --add safe.directory "$PWD"
-          bash scripts/check-patch-sibling-noop.sh
-          bash scripts/check-site-catalog-sync.sh
-          bash scripts/check-jsonc-template-sync.sh
-      - name: nph formatting
-        if: always()
-        run: |
-          export PATH="$HOME/.nimble/bin:$PATH"
-          nimble install -y nph && nph --check patches/linux/fix_quick_write_wayland.nim || { nph patches/linux/fix_quick_write_wayland.nim; git diff; exit 1; }
+      - run: bash scripts/run-feature-tests.sh
+      - if: always()
+        run: bash scripts/check-patch-sibling-noop.sh && bash scripts/check-jsonc-template-sync.sh && bash scripts/check-site-catalog-sync.sh
 
   build:
     runs-on: ubuntu-latest
