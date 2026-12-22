@@ -1,9 +1,7 @@
 name: Quick Write Wayland test
 
 # Test-only workflow for fix/quick-write-wayland. Publishes nothing.
-on:
-  push:
-    branches: [ci/quick-write-test]
+on: workflow_dispatch
 
 permissions:
   contents: read
