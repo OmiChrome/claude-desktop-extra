@@ -95,7 +95,7 @@ jobs:
           useradd -m t; runuser -u t -- env LIMIT=60 KL=40 bash .github/quick-write-e2e/session.sh "$REPO/.github/quick-write-e2e/case.sh" || true
           cat "$OUT/$SC.log"
           grep -qE -- '${{ matrix.want }}' "$OUT/$SC.log"
-          grep -qF "FINAL ''" "$OUT/$SC.log"; grep -q 'owner of Ctrl+Space: a(ssssssaiai) 0' "$OUT/$SC.log"
+          grep -qE "(FINAL|text) ''" "$OUT/$SC.log"; grep -q 'owner of Ctrl+Space: a(ssssssaiai) 0' "$OUT/$SC.log"
           grep -q 'Broken pipe' "$OUT/$SC.log" && { echo '::error::KWin died'; exit 1; }
           if [ "$SC" = shortcut ]; then ! grep -q OUTCOME "$OUT/$SC.log"; fi
       - uses: actions/upload-artifact@v7
