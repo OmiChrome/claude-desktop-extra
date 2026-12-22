@@ -1,127 +1,17 @@
-name: Quick Write Wayland test
-
-# Test-only workflow for fix/quick-write-wayland. Publishes nothing.
+name: Quick Write X11 keys test
 on:
   push:
-    branches: [ci/quick-write-keys]
-
+    branches: [ci/quick-write-x11-keys]
 permissions:
   contents: read
-
 jobs:
-  tests:
-    # Same steps on the same host as lint-scripts in build-and-release.yml.
+  probe:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: bash scripts/compile-nim-patches.sh
-      - run: bash scripts/run-feature-tests.sh
-      - name: The adapter with upstream's real controller
-        if: always()
-        run: |
-          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 deb | tail -1); mkdir -p tmp/extract; dpkg-deb -x "$DEB" tmp/extract
-          npx -y @electron/asar extract tmp/extract/usr/lib/claude-desktop/resources/app.asar tmp/app.asar.contents
-          node scripts/tests/linux/test-quick-write-adapter.mjs | tee a.log | grep -E 'FAIL|SKIP|own key|checks'; tail -1 a.log | grep -q ' 0 failed'
-      - if: always()
-        run: bash scripts/check-patch-sibling-noop.sh && bash scripts/check-jsonc-template-sync.sh && bash scripts/check-site-catalog-sync.sh
-
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Official .deb (GPG and SHA verified) and the released bridges
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p in out rel
-          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 in | tail -1); cp "$DEB" in/claude.deb; ls -la in
-          gh release download -R patrickjaja/claude-desktop-extra -p 'claude-desktop-*-linux.tar.gz' -D rel
-          tar -xzf rel/*.tar.gz -C rel --wildcards '*/resources/*-bridge'
-          find rel -name '*-bridge' -type f -exec cp {} in/ \; ; ls in
-          cp -r scripts patches js packaging baseline in/
-      - name: Patch and package (the release build script)
-        run: |
-          docker run --rm -v "$PWD/in:/input:ro" -v "$PWD/out:/output" archlinux:base-devel bash -c '
-            set -eo pipefail
-            pacman -Syu --noconfirm python nodejs npm git imagemagick shellcheck nim nimble binutils tar zstd xz gnupg asar >/dev/null
-            nimble install -y regex >/dev/null
-            KWIN_PORTAL_BRIDGE_BIN=/input/kwin-portal-bridge X11_BRIDGE_BIN=/input/x11-bridge WLROOTS_BRIDGE_BIN=/input/wlroots-bridge GNOME_PORTAL_BRIDGE_BIN=/input/gnome-portal-bridge \
-            CLAUDE_GPG_VERIFY=0 SKIP_SMOKE_TEST=1 bash /input/scripts/build-patched-tarball.sh /input/claude.deb /output 1' 2>&1 | tee build.log
-          grep -A9 'fix_quick_write_wayland' build.log | head -40
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsync file
-      - run: bash packaging/appimage/build-appimage.sh out/claude-desktop-*-linux.tar.gz ./dist 1
-      - uses: actions/upload-artifact@v7
-        with: { name: tarball, path: out/claude-desktop-*-linux.tar.gz, retention-days: 3 }
-      - uses: actions/upload-artifact@v7
-        with: { name: appimage-x86_64, path: dist/*.AppImage, retention-days: 7 }
-      - name: Smoke test
-        run: |
-          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro" ubuntu:22.04 bash -c '
-            set -e; export DEBIAN_FRONTEND=noninteractive
-            sh /scripts/apt-install-retry.sh xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libnotify4
-            cp /dist/*.AppImage /tmp/a; chmod +x /tmp/a; cd /tmp; ./a --appimage-extract >/dev/null
-            SKIP_SANDBOX_CHECK=1 bash /scripts/smoke-test.sh /tmp/squashfs-root/usr/lib/claude-desktop/claude'
-
-  kwin:
-    needs: build
-    runs-on: ubuntu-latest
-    container: { image: "archlinux:base-devel", options: "--privileged" }
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { sc: wayland, want: '"outcome":"copied"' }
-          - { sc: escape, want: '"outcome":"cancelled"' }
-          - { sc: shortcut, want: 'engine ready' }
-          - { sc: own, want: '"outcome":"copied"' }
-          - { sc: own-escape, want: '"outcome":"cancelled"' }
-          - { sc: own-talk, want: 'hold tell false|hold talk up' }
-          - { sc: own-stray, want: 'hold dictate up' }
-          - { sc: own-off, want: 'no backend|not starting|NOT STARTED' }
-          - { sc: own-live, want: '"outcome":"copied"' }
-    steps:
-      - run: pacman -Syu --noconfirm kwin xorg-xwayland wl-clipboard gtk3 python-gobject nodejs npm nss alsa-lib konsole kwrite spectacle ttf-dejavu mesa libpipewire dbus at-spi2-core
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: tarball, path: t }
-      - name: Dictate in KWin with the engine from the build
-        run: |
-          kwin_wayland --version
-          tar -xzf t/*.tar.gz -C t; RES=$(dirname "$(find t -name app.asar | head -1)"); RES=$(realpath "$RES")
-          export REPO=$PWD OUT=$PWD/result SC=${{ matrix.sc }} X11_BRIDGE_BIN=$RES/x11-bridge; mkdir -p "$OUT" e; chmod +x "$RES"/*-bridge
-          eval "$(python3 -I .github/quick-write-e2e/prepare.py "$RES/app.asar" "$RES/app.asar.unpacked" "$REPO/.github/quick-write-e2e")"
-          (cd e && echo '{}' > package.json && npm i electron@45 >/dev/null 2>&1; npx install-electron >/dev/null 2>&1 || true)
-          export ELECTRON=$PWD/e/node_modules/electron/dist/electron; chmod -R a+rwX "$PWD"
-          useradd -m t; runuser -u t -- env LIMIT=60 KL=40 bash .github/quick-write-e2e/session.sh "$REPO/.github/quick-write-e2e/case.sh" || true
-          cat "$OUT/$SC.log"
-          grep -qE -- '${{ matrix.want }}' "$OUT/$SC.log"
-          grep -qF "FINAL ''" "$OUT/$SC.log"; grep -q 'owner of Ctrl+Space: a(ssssssaiai) 0' "$OUT/$SC.log"
-          grep -q 'Broken pipe' "$OUT/$SC.log" && { echo '::error::KWin died'; exit 1; }
-          if [ "$SC" = shortcut ]; then ! grep -q OUTCOME "$OUT/$SC.log"; fi
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: "kwin-${{ matrix.sc }}", path: result, retention-days: 7 }
-
-  x11:
-    needs: build
-    runs-on: ubuntu-latest
+      matrix: { round: [1, 2, 3] }
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: tarball, path: t }
       - run: |
-          mkdir -p deb pristine
-          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 deb | tail -1); dpkg-deb -x "$DEB" pristine
           sudo modprobe uinput || { sudo apt-get update -qq; sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"; sudo modprobe uinput; }
-          docker run --rm --privileged -v /dev:/dev -v "$PWD:/w" archlinux:base-devel bash /w/.github/quick-write-e2e/x11-all.sh
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: x11, path: result, retention-days: 7 }
-
-  nph:
-    runs-on: ubuntu-latest
-    container: archlinux:base-devel
-    steps:
-      - run: pacman -Syu --noconfirm nim nimble git >/dev/null
-      - uses: actions/checkout@v7
-      - run: nimble install -y nph >/dev/null && cp patches/linux/fix_quick_write_wayland.nim /tmp/a.nim && ~/.nimble/bin/nph /tmp/a.nim && diff patches/linux/fix_quick_write_wayland.nim /tmp/a.nim
+          docker run --rm --privileged -e PROBE=1 -v /dev:/dev -v "$PWD:/w" archlinux:base-devel bash /w/.github/quick-write-e2e/x11-all.sh
