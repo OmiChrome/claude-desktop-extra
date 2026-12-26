@@ -2,6 +2,12 @@
 
 All notable changes to the claude-desktop-extra packages will be documented in this file.
 
+## 2026-12-27
+
+### Quick write: combinations as hold keys on KDE Plasma
+
+- **Hold Ctrl+Space, Super+Space or Ctrl+Alt+A to dictate.** Settings -> Extra -> Custom Shortcuts -> Quick write keys took one key or two modifiers on KDE Plasma; now it also takes Ctrl, Alt or Super with another key, for Dictate, Speak and Type. A combination another program has is refused by name. On sway, Hyprland, Umbriel, Wayfire and X11 nothing changes ([details](docs/quick-write.md#your-own-keys)).
+
 ## 2026-12-25
 
 ### Upstream v20.3155.1
