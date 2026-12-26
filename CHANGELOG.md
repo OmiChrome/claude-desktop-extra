@@ -4,9 +4,9 @@ All notable changes to the claude-desktop-extra packages will be documented in t
 
 ## 2026-12-27
 
-### Quick write: combinations as hold keys on KDE Plasma
+### Quick write on Wayland types again after an unlucky start
 
-- **Hold Ctrl+Space, Super+Space or Ctrl+Alt+A to dictate.** Settings -> Extra -> Custom Shortcuts -> Quick write keys took one key or two modifiers on KDE Plasma; now it also takes Ctrl, Alt or Super with another key, for Dictate, Speak and Type. A combination another program has is refused by name. On sway, Hyprland, Umbriel, Wayfire and X11 nothing changes ([details](docs/quick-write.md#your-own-keys)).
+- **Dictate only copied the text and Type said "Can't read this app right now", in every app, until a restart.** It happened when the desktop gave Claude the keyboard permission at the same moment as Quick write's helper started: Claude read "ready" and then went back to the older "starting". The newer message now counts.
 
 ## 2026-12-25
 
