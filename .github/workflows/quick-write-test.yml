@@ -41,11 +41,21 @@ jobs:
       - if: always()
         run: cd /tmp/b && cargo clippy --all-targets --all-features --locked -- -D warnings
 
+  bridge-baseline:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          git clone -q https://github.com/patrickjaja/kwin-portal-bridge /tmp/b; cd /tmp/b; git checkout -q 0519827
+          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libpipewire-0.3-dev
+          cargo test --locked only_the_socket 2>&1 | tail -15
+
   tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: bash scripts/compile-nim-patches.sh
+      - run: |
+          mkdir -p ~/.nimble; curl -fsSL https://raw.githubusercontent.com/nim-lang/packages/master/packages.json -o ~/.nimble/packages_official.json
+          bash scripts/compile-nim-patches.sh
       - run: bash scripts/run-feature-tests.sh
       - if: always()
         run: bash scripts/check-patch-sibling-noop.sh && bash scripts/check-jsonc-template-sync.sh && bash scripts/check-site-catalog-sync.sh
@@ -106,7 +116,7 @@ jobs:
           - { sc: chord-early, want: '^copied 1 ' }
           - { sc: chord-ctrl-alt-a, want: '^copied 1 ' }
           - { sc: chord-super, want: '^copied 1 ' }
-          - { sc: chord-talk, want: 'hold talk false' }
+          - { sc: chord-talk, want: 'hold tell false' }
           - { sc: chord-escape, want: '^copied 0 cancelled 1' }
           - { sc: chord-super-escape, want: '^copied 0 cancelled 1' }
           - { sc: chord-letter, want: '^copied 0 cancelled 1' }

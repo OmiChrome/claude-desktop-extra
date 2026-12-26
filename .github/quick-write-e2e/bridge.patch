@@ -1,4 +1,4 @@
-From 8b5cfcf4e3197af6b3742f315f35bc7101e55928 Mon Sep 17 00:00:00 2001
+From de84d36fa82e5f7107a3614fe5e4e839ea96bd77 Mon Sep 17 00:00:00 2001
 From: Omi <108952834+OmiChrome@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 04:07:19 +0530
 Subject: [PATCH] quick-write: combinations such as Ctrl+Space as hold keys
@@ -6,9 +6,9 @@ Subject: [PATCH] quick-write: combinations such as Ctrl+Space as hold keys
 ---
  README.md                    |  12 +-
  src/quick_write/hold_keys.rs | 399 +++++++++++++++++++++++++++++------
- src/quick_write/mod.rs       |   8 +-
+ src/quick_write/mod.rs       |  16 +-
  src/quick_write/swallow.rs   |  18 +-
- 4 files changed, 358 insertions(+), 79 deletions(-)
+ 4 files changed, 364 insertions(+), 81 deletions(-)
 
 diff --git a/README.md b/README.md
 index bbe1fe6..0043a4f 100644
@@ -727,7 +727,7 @@ index 3ced0b6..3739dd1 100644
          let v = rx.recv_timeout(Duration::from_secs(5)).unwrap();
          assert_eq!((&v["key"], &v["down"]), (&json!("card"), &json!(true)));
 diff --git a/src/quick_write/mod.rs b/src/quick_write/mod.rs
-index 29bb006..0d13566 100644
+index 29bb006..e51b4b2 100644
 --- a/src/quick_write/mod.rs
 +++ b/src/quick_write/mod.rs
 @@ -647,16 +647,16 @@ fn caps(f: &Facts) -> Caps {
@@ -759,6 +759,22 @@ index 29bb006..0d13566 100644
              wants_modifier: self.keys.as_ref().is_none_or(Keys::want_modifier),
              ..key_facts(self.watcher.as_ref(), self.paster.access())
          }
+@@ -1987,9 +1987,13 @@ mod tests {
+         });
+         assert_eq!((bare.keys, bare.setup.len()), ("none", 1));
+         let classes = |c: &Caps| c.hold_keys.classes.clone();
+-        assert_eq!(classes(&c).len(), 4);
++        assert_eq!(classes(&c).len(), 5);
++        assert_eq!(classes(&c)["chord"], "taken");
+         assert_eq!(classes(&c)["left-modifier"], "shared");
+-        assert_eq!(classes(&none), [("function", "taken")].into());
++        assert_eq!(
++            classes(&none),
++            [("function", "taken"), ("chord", "taken")].into()
++        );
+         // A function key needs nothing that the setting would change.
+         let function = caps(&Facts {
+             eavesdrops: Eavesdrops::None,
 diff --git a/src/quick_write/swallow.rs b/src/quick_write/swallow.rs
 index 7bf66cd..b062aa2 100644
 --- a/src/quick_write/swallow.rs
