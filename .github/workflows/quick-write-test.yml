@@ -1,0 +1,138 @@
+name: Quick Write combinations test
+
+# Test only, publishes nothing.
+on:
+  push:
+    branches: [ci/quick-write-combinations]
+permissions:
+  contents: read
+concurrency: { group: "qwc-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          git clone -q https://github.com/patrickjaja/kwin-portal-bridge /tmp/b; cd /tmp/b; git checkout -q 0519827
+          git config user.name t; git config user.email t@t; git am "$GITHUB_WORKSPACE/.github/quick-write-e2e/bridge.patch"
+          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libpipewire-0.3-dev
+          rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: /tmp/b }
+      - run: cd /tmp/b && cargo build --release --locked && mkdir -p "$GITHUB_WORKSPACE/o" && cp target/release/kwin-portal-bridge "$GITHUB_WORKSPACE/o/"
+      - uses: actions/upload-artifact@v7
+        with: { name: bridge, path: o/kwin-portal-bridge, retention-days: 7 }
+
+  bridge-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          git clone -q https://github.com/patrickjaja/kwin-portal-bridge /tmp/b; cd /tmp/b; git checkout -q 0519827
+          git config user.name t; git config user.email t@t; git am "$GITHUB_WORKSPACE/.github/quick-write-e2e/bridge.patch"
+          sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends libxkbcommon-dev libpipewire-0.3-dev
+          rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: /tmp/b }
+      - run: cd /tmp/b && cargo fmt --all -- --check
+      - if: always()
+        run: cd /tmp/b && cargo test --locked
+      - if: always()
+        run: cd /tmp/b && cargo clippy --all-targets --all-features --locked -- -D warnings
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/compile-nim-patches.sh
+      - run: bash scripts/run-feature-tests.sh
+      - if: always()
+        run: bash scripts/check-patch-sibling-noop.sh && bash scripts/check-jsonc-template-sync.sh && bash scripts/check-site-catalog-sync.sh
+
+  build:
+    needs: bridge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: bridge, path: br }
+      - name: Official .deb (GPG and SHA verified) and the released bridges
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p in out rel
+          DEB=$(bash .github/scripts/apt-fetch-verify.sh download amd64 in | tail -1); cp "$DEB" in/claude.deb; ls -la in
+          gh release download -R patrickjaja/claude-desktop-extra -p 'claude-desktop-*-linux.tar.gz' -D rel
+          tar -xzf rel/*.tar.gz -C rel --wildcards '*/resources/*-bridge'
+          find rel -name '*-bridge' -type f -exec cp {} in/ \; ; ls in
+          cp br/kwin-portal-bridge in/; chmod +x in/*-bridge
+          cp -r scripts patches js packaging baseline in/
+      - name: Patch and package (the release build script)
+        run: |
+          docker run --rm -v "$PWD/in:/input:ro" -v "$PWD/out:/output" archlinux:base-devel bash -c '
+            set -eo pipefail
+            pacman -Syu --noconfirm python nodejs npm git imagemagick shellcheck nim nimble binutils tar zstd xz gnupg asar >/dev/null
+            nimble install -y regex >/dev/null
+            KWIN_PORTAL_BRIDGE_BIN=/input/kwin-portal-bridge X11_BRIDGE_BIN=/input/x11-bridge WLROOTS_BRIDGE_BIN=/input/wlroots-bridge GNOME_PORTAL_BRIDGE_BIN=/input/gnome-portal-bridge \
+            CLAUDE_GPG_VERIFY=0 SKIP_SMOKE_TEST=1 bash /input/scripts/build-patched-tarball.sh /input/claude.deb /output 1' 2>&1 | tee build.log
+          grep -A9 'fix_quick_write_wayland' build.log | head -40
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq zsync file
+      - run: bash packaging/appimage/build-appimage.sh out/claude-desktop-*-linux.tar.gz ./dist 1
+      - uses: actions/upload-artifact@v7
+        with: { name: tarball, path: out/claude-desktop-*-linux.tar.gz, retention-days: 3 }
+      - uses: actions/upload-artifact@v7
+        with: { name: appimage-x86_64, path: dist/*.AppImage, retention-days: 7 }
+      - name: Smoke test
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro" ubuntu:22.04 bash -c '
+            set -e; export DEBIAN_FRONTEND=noninteractive
+            sh /scripts/apt-install-retry.sh xvfb libgtk-3-0 libnss3 libasound2 libgbm1 libnotify4
+            cp /dist/*.AppImage /tmp/a; chmod +x /tmp/a; cd /tmp; ./a --appimage-extract >/dev/null
+            SKIP_SANDBOX_CHECK=1 bash /scripts/smoke-test.sh /tmp/squashfs-root/usr/lib/claude-desktop/claude'
+
+  kwin:
+    needs: build
+    runs-on: ubuntu-latest
+    container: { image: "archlinux:base-devel", options: "--privileged" }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sc: wayland, want: '^copied 1 ' }
+          - { sc: f8, want: '^copied 1 ' }
+          - { sc: chord, want: '^copied 2 ' }
+          - { sc: chord-rightctrl, want: '^copied 1 ' }
+          - { sc: chord-early, want: '^copied 1 ' }
+          - { sc: chord-ctrl-alt-a, want: '^copied 1 ' }
+          - { sc: chord-super, want: '^copied 1 ' }
+          - { sc: chord-talk, want: 'hold talk false' }
+          - { sc: chord-escape, want: '^copied 0 cancelled 1' }
+          - { sc: chord-super-escape, want: '^copied 0 cancelled 1' }
+          - { sc: chord-letter, want: '^copied 0 cancelled 1' }
+          - { sc: chord-live, want: '^copied 1 ' }
+          - { sc: chord-taken, want: 'already used by Other' }
+          - { sc: chord-kill, want: 'hold dictate true' }
+    steps:
+      - run: pacman -Syu --noconfirm kwin xorg-xwayland wl-clipboard gtk3 python-gobject nodejs npm nss alsa-lib konsole kwrite spectacle ttf-dejavu mesa libpipewire dbus at-spi2-core
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: tarball, path: t }
+      - name: Dictate in KWin with the engine from the build
+        run: |
+          kwin_wayland --version
+          tar -xzf t/*.tar.gz -C t; RES=$(dirname "$(find t -name app.asar | head -1)"); RES=$(realpath "$RES")
+          export REPO=$PWD OUT=$PWD/result SC=${{ matrix.sc }} X11_BRIDGE_BIN=$RES/x11-bridge; mkdir -p "$OUT" e; chmod +x "$RES"/*-bridge
+          eval "$(python3 -I .github/quick-write-e2e/prepare.py "$RES/app.asar" "$RES/app.asar.unpacked" "$REPO/.github/quick-write-e2e")"
+          (cd e && echo '{}' > package.json && npm i electron@45 >/dev/null 2>&1; npx install-electron >/dev/null 2>&1 || true)
+          export ELECTRON=$PWD/e/node_modules/electron/dist/electron; chmod -R a+rwX "$PWD"
+          useradd -m t; runuser -u t -- env LIMIT=60 KL=40 bash .github/quick-write-e2e/session.sh "$REPO/.github/quick-write-e2e/case.sh" || true
+          cat "$OUT/$SC.log"
+          grep -qE -- '${{ matrix.want }}' "$OUT/$SC.log"
+          grep -qE "(FINAL|text) ''" "$OUT/$SC.log"
+          [ "$SC" = chord-taken ] || grep -q 'owner of Ctrl+Space: a(ssssssaiai) 0' "$OUT/$SC.log"
+          if grep -q 'Broken pipe' "$OUT/$SC.log"; then echo '::error::KWin died'; exit 1; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "kwin-${{ matrix.sc }}", path: result, retention-days: 7 }
+
