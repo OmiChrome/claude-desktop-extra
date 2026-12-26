@@ -1,0 +1,798 @@
+From 8b5cfcf4e3197af6b3742f315f35bc7101e55928 Mon Sep 17 00:00:00 2001
+From: Omi <108952834+OmiChrome@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 04:07:19 +0530
+Subject: [PATCH] quick-write: combinations such as Ctrl+Space as hold keys
+
+---
+ README.md                    |  12 +-
+ src/quick_write/hold_keys.rs | 399 +++++++++++++++++++++++++++++------
+ src/quick_write/mod.rs       |   8 +-
+ src/quick_write/swallow.rs   |  18 +-
+ 4 files changed, 358 insertions(+), 79 deletions(-)
+
+diff --git a/README.md b/README.md
+index bbe1fe6..0043a4f 100644
+--- a/README.md
++++ b/README.md
+@@ -368,7 +368,7 @@ up everything in the table, `deactivate` takes it down again.
+ | Part | How |
+ |---|---|
+ | Hold keys: Ctrl, Shift, Alt, left or right, alone or two of them | `x11-bridge hold-watch` on XWayland, which only listens. KWin's own setting "Legacy X11 App Support" decides what it sees: with "never" there is no hold key, with the default a letter typed under Right Shift or AltGr is not seen. The setting is changed only when the user asks for it (`setup-run`) |
+-| Hold keys: F1 to F12, Pause, Scroll Lock, Insert, Menu | kglobalaccel session shortcuts, component `claude-quick-write-hold-<app id>`, one action per role. No app gets the key while Quick write is on, and KDE's X11 setting does not matter. A key that somebody else has is refused with the owner's name. See [Function keys](#function-keys-as-hold-keys) |
++| Hold keys: F1 to F12, Pause, Scroll Lock, Insert, Menu, and combinations such as Ctrl+Space | kglobalaccel session shortcuts, component `claude-quick-write-hold-<app id>`, one action per role. No app gets the key while Quick write is on, and KDE's X11 setting does not matter. A key that somebody else has is refused with the owner's name. See [Function keys](#function-keys-as-hold-keys) |
+ | Escape, Return, Tab, page keys while a card is up | kglobalaccel session shortcuts, component `claude-quick-write-<app id>`; Escape also together with the hold keys. A key the user already bound stays theirs, unless its program is gone ([details](#entries-of-programs-that-are-gone)) |
+ | Hold keys and the lock | a hold key that is released while the screen is locked stays pressed for XWayland: the first hold after unlocking does nothing, the second works |
+ | Windows and the card | one KWin script loaded while the process runs, plus short ones per request that unload themselves. The card is kept above, out of the task bar, bottom centre, and has the keyboard only when `focus` asked for it: when the window under it closes, the one used before gets it (on the same desktop and activity). It is not visible above a fullscreen window until it has the focus |
+@@ -412,7 +412,8 @@ waits for it.
+ ### Function keys as hold keys
+ 
+ `set-keys` takes the names of wlroots-bridge's `hold.rs` (`f8`, `left-control`,
+-`right-control+right-shift`, `pause`, ...). The answer has `detail` per role: the
++`right-control+right-shift`, `pause`, ...). A combination is Ctrl, Alt or Super, also together and with Shift, and one more key
++(`ctrl+space`, `ctrl+alt+a`; class `chord`). The answer has `detail` per role: the
+ `cost` of a key that works (`shared`: apps get it too, `taken`: they do not) or
+ the `code` of a refusal (`owned` with `owner`, `same-key`, `unsupported`).
+ `caps.holdKeys.classes` says which kinds can be used right now. `pause-keys` with
+@@ -426,7 +427,7 @@ then.
+ 
+ Holds of both sources go through one arbiter (`src/quick_write/hold_keys.rs`): a
+ key of the one source is just another key for a hold of the other. The watcher is
+-told when a function key is down (`taken`) and reports other keys then.
++told when a function key or a combination is down (`taken`) and reports other keys then.
+ 
+ What KWin says about a held F8, measured:
+ 
+@@ -466,6 +467,11 @@ What KWin says about a held F8, measured:
+   of a tap. The first repeat signal corrects that: the hold then starts after the
+   keyboard's repeat delay (600 ms) instead of 400 ms.
+ - F13 to F24 are refused: keymaps give them other names.
++- **Combinations.** The repeat signals also stop when only Ctrl, Alt or Super
++  came up, so a silence ends the hold as a release and never as `stray`. A letter
++  is still seen through the watcher while Ctrl or Alt is down. Refused: Shift with a
++  digit or sign and Shift+Tab (KWin passes on another key), Ctrl+Alt+F1 to F12,
++  and Ctrl+V, which `paste` presses itself.
+ 
+ `doctor` reports `quickWrite`: `available`, `reason`, the capabilities, `notes`
+ (limits, for users) and `setup` (steps that are open for the user).
+diff --git a/src/quick_write/hold_keys.rs b/src/quick_write/hold_keys.rs
+index 3ced0b6..3739dd1 100644
+--- a/src/quick_write/hold_keys.rs
++++ b/src/quick_write/hold_keys.rs
+@@ -1,5 +1,5 @@
+-//! Hold keys that are not modifiers (F8, Pause, ...): session shortcuts in
+-//! kglobalaccel, which says when such a key goes down and up and keeps it away
++//! Hold keys that are not modifiers (F8, Pause, ...) and combinations
++//! (Ctrl+Space, ...): session shortcuts in kglobalaccel, which says when such a key goes down and up and keeps it away
+ //! from applications. Modifiers stay with the listen-only watcher ([`keys`]),
+ //! which never sees a key that a global shortcut took.
+ //!
+@@ -54,8 +54,160 @@ fn friendly(role: Role) -> &'static str {
+ 
+ // ------------------------------------------------------------------- keys
+ 
++/// A key that kglobalaccel is asked for.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
++pub enum Key {
++    Alone(HoldKey),
++    Chord(Chord),
++}
++
++impl Key {
++    fn qt(self) -> Option<i32> {
++        match self {
++            Key::Alone(key) => qt_key(key),
++            Key::Chord(chord) => Some(chord.0),
++        }
++    }
++
++    pub fn label(self) -> String {
++        match self {
++            Key::Alone(key) => key.label().to_owned(),
++            Key::Chord(chord) => chord.label(),
++        }
++    }
++}
++
++/// The key of a role, by who serves it.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Wanted {
++    /// kglobalaccel.
++    Taken(Key),
++    /// The watcher.
++    Watched(Combo),
++}
++
+ /// What became of each role that a `set-keys` names.
+-pub type Report = BTreeMap<Role, Result<Combo, Refused>>;
++pub type Report = BTreeMap<Role, Result<Wanted, Refused>>;
++
++const SHIFT: i32 = 0x0200_0000;
++const CTRL: i32 = 0x0400_0000;
++const ALT: i32 = 0x0800_0000;
++const META: i32 = 0x1000_0000;
++const KEYPAD: i32 = 0x2000_0000;
++const F1: i32 = 0x0100_0030;
++const F12: i32 = F1 + 11;
++
++/// Name in requests, bit, label. In the order of the names.
++const MODIFIERS: [(&str, i32, &str); 4] = [
++    ("ctrl", CTRL, "Ctrl"),
++    ("alt", ALT, "Alt"),
++    ("shift", SHIFT, "Shift"),
++    ("super", META, "Super"),
++];
++
++/// Name in requests, `Qt::Key`, label.
++#[rustfmt::skip]
++const NAMED: [(&str, i32, &str); 20] = [
++    ("space", 0x20, "Space"),
++    ("plus", 0x2b, "Plus"),
++    ("tab", 0x0100_0001, "Tab"),
++    ("backspace", 0x0100_0003, "Backspace"),
++    ("return", 0x0100_0004, "Return"),
++    ("insert", 0x0100_0006, "Insert"),
++    ("delete", 0x0100_0007, "Delete"),
++    ("home", 0x0100_0010, "Home"),
++    ("end", 0x0100_0011, "End"),
++    ("left", 0x0100_0012, "Left"),
++    ("up", 0x0100_0013, "Up"),
++    ("right", 0x0100_0014, "Right"),
++    ("down", 0x0100_0015, "Down"),
++    ("pageup", 0x0100_0016, "Page Up"),
++    ("pagedown", 0x0100_0017, "Page Down"),
++    ("numadd", KEYPAD | 0x2b, "Keypad +"),
++    ("numsub", KEYPAD | 0x2d, "Keypad -"),
++    ("nummult", KEYPAD | 0x2a, "Keypad *"),
++    ("numdiv", KEYPAD | 0x2f, "Keypad /"),
++    ("numdec", KEYPAD | 0x2e, "Keypad ."),
++];
++
++/// A key together with Ctrl, Alt or Meta, as Qt writes it: `Qt::Key` and the
++/// `Qt::KeyboardModifier`s. Left or right does not count.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
++pub struct Chord(i32);
++
++impl Chord {
++    /// `ctrl+space`, `ctrl+alt+a`. `None`: not a name of this kind. `Err`: a
++    /// reason for users.
++    fn parse(name: &str) -> Option<Result<Self, String>> {
++        let (mods, key) = name.rsplit_once('+')?;
++        let mut code = 0;
++        for m in mods.split('+') {
++            code |= MODIFIERS.iter().find(|(n, ..)| *n == m)?.1;
++        }
++        Some(Self::with(code, key))
++    }
++
++    fn with(mods: i32, name: &str) -> Result<Self, String> {
++        let mut chars = name.chars();
++        let number = |n: &str| n.parse::<i32>().ok();
++        let key = match (chars.next(), chars.next()) {
++            (Some(c), None) if c.is_ascii_graphic() => c.to_ascii_uppercase() as i32,
++            _ => {
++                let function = name.strip_prefix('f').and_then(number);
++                let keypad = name.strip_prefix("num").and_then(number);
++                match (function, keypad) {
++                    (Some(n @ 1..=12), _) => F1 + n - 1,
++                    (_, Some(n @ 0..=9)) => KEYPAD | (0x30 + n),
++                    _ => NAMED
++                        .iter()
++                        .find(|(n, ..)| *n == name)
++                        .map(|(_, key, _)| *key)
++                        .ok_or_else(|| format!("KDE does not know the key {name:?} by name"))?,
++                }
++            }
++        };
++        if mods & (CTRL | ALT | META) == 0 {
++            return Err("Add Ctrl, Alt or Super to this key".into());
++        }
++        // KWin drops Shift where it picks another character: Ctrl+Shift+1
++        // arrives as Ctrl+!, and Shift+Tab is a key of its own.
++        let letter = (0x41..=0x5a).contains(&key);
++        let special = key & 0x0100_0000 != 0 && key != 0x0100_0001 || key == 0x20;
++        if mods & SHIFT != 0 && !letter && !special {
++            return Err("KDE does not pass on Shift with this key. Use a letter".into());
++        }
++        if mods & (CTRL | ALT) == CTRL | ALT && (F1..=F12).contains(&key) {
++            return Err("Linux uses this key to switch to a text console".into());
++        }
++        // The app under it would never get what was dictated.
++        if mods == CTRL && key == i32::from(b'V') {
++            return Err("Quick write itself types with Ctrl+V".into());
++        }
++        Ok(Self(mods | key))
++    }
++
++    fn label(self) -> String {
++        let mut out = String::new();
++        for (_, bit, label) in MODIFIERS {
++            if self.0 & bit != 0 {
++                out.push_str(label);
++                out.push('+');
++            }
++        }
++        let key = self.0 & !(CTRL | ALT | SHIFT | META);
++        match (key, NAMED.iter().find(|(_, k, _)| *k == key)) {
++            (_, Some((.., label))) => out.push_str(label),
++            (F1..=F12, _) => out.push_str(&format!("F{}", key - F1 + 1)),
++            (k, _) => {
++                if k & KEYPAD != 0 {
++                    out.push_str("Keypad ");
++                }
++                out.extend(u8::try_from(k & !KEYPAD).ok().map(char::from));
++            }
++        }
++        out
++    }
++}
+ 
+ /// `Qt::Key`, for the keys that kglobalaccel is asked for.
+ fn qt_key(key: HoldKey) -> Option<i32> {
+@@ -79,23 +231,32 @@ fn plain_key(combo: &Combo) -> Option<HoldKey> {
+ pub fn read(named: [(Role, &str); 3]) -> Report {
+     let mut out = Report::new();
+     for (role, name) in named {
+-        let combo = match parse_combo(name) {
++        let wanted = match Chord::parse(name) {
++            Some(chord) => chord.map(|c| Some(Wanted::Taken(Key::Chord(c)))),
++            None => parse_combo(name).map(|c| {
++                c.map(|combo| match plain_key(&combo) {
++                    Some(key) => Wanted::Taken(Key::Alone(key)),
++                    None => Wanted::Watched(combo),
++                })
++            }),
++        };
++        let wanted = match wanted {
+             Ok(None) => continue,
+-            Ok(Some(c)) => c,
++            Ok(Some(w)) => w,
+             Err(e) => {
+                 out.insert(role, Err(Refused::new(Code::Unsupported, e)));
+                 continue;
+             }
+         };
+-        let other = out.iter().find(|(_, c)| c.as_ref() == Ok(&combo));
++        let other = out.iter().find(|(_, w)| w.as_ref() == Ok(&wanted));
+         let key = if let Some((other, _)) = other {
+             let why = format!("the same key as {}", other.as_str());
+             Err(Refused::new(Code::SameKey, why))
+-        } else if plain_key(&combo).is_some_and(|k| qt_key(k).is_none()) {
++        } else if matches!(wanted, Wanted::Taken(key) if key.qt().is_none()) {
+             let why = "KDE does not know this key by name. Use a key from F1 to F10.";
+             Err(Refused::new(Code::Unsupported, why))
+         } else {
+-            Ok(combo)
++            Ok(wanted)
+         };
+         out.insert(role, key);
+     }
+@@ -103,13 +264,13 @@ pub fn read(named: [(Role, &str); 3]) -> Report {
+ }
+ 
+ /// The roles whose key is taken here, and those that are left to the watcher.
+-pub fn split(report: &Report) -> (BTreeMap<Role, HoldKey>, BTreeMap<Role, Combo>) {
++pub fn split(report: &Report) -> (BTreeMap<Role, Key>, BTreeMap<Role, Combo>) {
+     let (mut taken, mut watched) = (BTreeMap::new(), BTreeMap::new());
+-    for (role, combo) in report {
+-        let Ok(combo) = combo else { continue };
+-        match plain_key(combo) {
+-            Some(key) => drop(taken.insert(*role, key)),
+-            None => drop(watched.insert(*role, combo.clone())),
++    for (role, wanted) in report {
++        match wanted {
++            Ok(Wanted::Taken(key)) => drop(taken.insert(*role, *key)),
++            Ok(Wanted::Watched(combo)) => drop(watched.insert(*role, combo.clone())),
++            Err(_) => {}
+         }
+     }
+     (taken, watched)
+@@ -122,9 +283,12 @@ pub fn answer(report: &Report) -> Value {
+     for (role, r) in report {
+         let name = role.as_str();
+         match r {
+-            Ok(combo) => {
++            Ok(wanted) => {
+                 bound.push(name);
+-                let cost = plain_key(combo).map_or("shared", |_| "taken");
++                let cost = match wanted {
++                    Wanted::Taken(_) => "taken",
++                    Wanted::Watched(_) => "shared",
++                };
+                 detail.insert(name.into(), json!({ "cost": cost }));
+             }
+             Err(r) => {
+@@ -146,7 +310,7 @@ pub fn answer(report: &Report) -> Value {
+ 
+ /// What [`HoldShortcuts`] needs from the desktop.
+ pub trait Shortcuts {
+-    fn take(&self, role: Role, key: HoldKey) -> Result<Taken>;
++    fn take(&self, role: Role, key: Key) -> Result<Taken>;
+     fn release(&self, role: Role) -> Result<()>;
+     /// Who came back for a key of ours that they did not use when it was taken.
+     fn overtaken(&self, role: Role) -> Result<Option<String>>;
+@@ -155,8 +319,8 @@ pub trait Shortcuts {
+ }
+ 
+ impl Shortcuts for Kga {
+-    fn take(&self, role: Role, key: HoldKey) -> Result<Taken> {
+-        let Some(code) = qt_key(key) else {
++    fn take(&self, role: Role, key: Key) -> Result<Taken> {
++        let Some(code) = key.qt() else {
+             return Ok(Taken::No);
+         };
+         self.register(&action(role), friendly(role), code, &[])
+@@ -177,7 +341,7 @@ impl Shortcuts for Kga {
+ 
+ const RETRY: Duration = Duration::from_secs(1);
+ 
+-fn owned(key: HoldKey, owner: String) -> Refused {
++fn owned(key: Key, owner: String) -> Refused {
+     let text = format!("{} is already used by {owner}", key.label());
+     let mut why = Refused::new(Code::Owned, text);
+     why.owner = Some(owner);
+@@ -189,9 +353,9 @@ fn owned(key: HoldKey, owner: String) -> Refused {
+ /// released before kglobalaccel said so, and failures are tried again.
+ pub struct HoldShortcuts<S: Shortcuts> {
+     keys: S,
+-    asked: BTreeMap<Role, HoldKey>,
++    asked: BTreeMap<Role, Key>,
+     /// Keys that are registered.
+-    held: BTreeMap<Role, HoldKey>,
++    held: BTreeMap<Role, Key>,
+     refused: BTreeMap<Role, Refused>,
+     /// The keys are lent to somebody else for a moment: none is registered.
+     suspended: bool,
+@@ -225,10 +389,10 @@ impl<S: Shortcuts> HoldShortcuts<S> {
+     }
+ 
+     /// The roles that have a key which works, or will when it is given back.
+-    pub fn serves(&self) -> Roles {
++    pub fn serves(&self) -> BTreeMap<Role, Key> {
+         let refused = self.refusals();
+         let works = self.asked.iter().filter(|(r, _)| !refused.contains_key(r));
+-        Roles(works.map(|(r, k)| (*r, Combo::from([*k]))).collect())
++        works.map(|(r, k)| (*r, *k)).collect()
+     }
+ 
+     /// The roles without a key as of now, and why. A key counts only when
+@@ -248,7 +412,7 @@ impl<S: Shortcuts> HoldShortcuts<S> {
+     }
+ 
+     /// Take exactly these keys. [`Self::refusals`] says what came of it.
+-    pub fn set(&mut self, keys: BTreeMap<Role, HoldKey>) {
++    pub fn set(&mut self, keys: BTreeMap<Role, Key>) {
+         // A key that was somebody else's can be free by now.
+         if keys != self.asked || !self.refused.is_empty() {
+             self.done = false;
+@@ -373,8 +537,8 @@ pub enum In {
+     Key(Role, Edge),
+     /// Another shortcut of ours (Escape, ...) went down.
+     Shortcut,
+-    /// The roles served here. A change ends a running hold.
+-    Roles(Roles),
++    /// The keys served here. A change ends a running hold.
++    Roles(BTreeMap<Role, Key>),
+     /// Another window got the keyboard.
+     Focus,
+     /// The keys are taken away on purpose (lock, recording).
+@@ -425,6 +589,10 @@ struct Press {
+     up: Option<Instant>,
+     /// Another key was pressed.
+     spoiled: bool,
++    /// A combination: its signals also stop when only Ctrl, Alt or Meta went up,
++    /// so a silence is an end of the hold, not a letter. KDE's X11 setting lets
++    /// the watcher see letters while one of them is down ([`In::Other`]).
++    chord: bool,
+     /// The keyboard layout lets this key repeat. A layout can say no, as it does
+     /// for modifiers.
+     repeating: bool,
+@@ -496,7 +664,7 @@ impl Press {
+ /// other.
+ struct Arbiter {
+     machine: HoldMachine,
+-    roles: Roles,
++    roles: BTreeMap<Role, Key>,
+     press: Option<Press>,
+     /// Released before its hold began. A repeat signal now means that it was
+     /// another key's release: the user typed on into the hold key.
+@@ -510,14 +678,24 @@ struct Arbiter {
+     /// silence before a release has nothing to add.
+     own_release: bool,
+     /// Keys that were seen repeating.
+-    repeating: BTreeSet<HoldKey>,
++    repeating: BTreeSet<Key>,
++}
++
++/// kglobalaccel says which role was pressed, so the machine only has to tell
++/// the roles apart: each has the same key there, whatever the user's is.
++fn seat(role: Role) -> HoldKey {
++    HoldKey::F(match role {
++        Role::Dictate => 1,
++        Role::Talk => 2,
++        Role::Card => 3,
++    })
+ }
+ 
+ impl Arbiter {
+     fn new(own_release: bool) -> Self {
+         Self {
+             machine: HoldMachine::new(true),
+-            roles: Roles::default(),
++            roles: BTreeMap::new(),
+             press: None,
+             tapped: None,
+             watcher: None,
+@@ -548,7 +726,7 @@ impl Arbiter {
+             return say(self.machine.tick(now));
+         };
+         if let Some(up) = p.up {
+-            let other = self.own_release && p.went_silent(up, None);
++            let other = self.own_release && !p.chord && p.went_silent(up, None);
+             return self.end(up, other);
+         }
+         if now >= p.limit() {
+@@ -587,7 +765,8 @@ impl Arbiter {
+         // with a release that was seen. Else it was a letter.
+         let moved = p.moved(awake.repetition);
+         p.spoiled = true;
+-        self.end(now, !moved)
++        let other = !moved && !p.chord;
++        self.end(now, other)
+     }
+ 
+     /// The press is over since `up`; `other`: another key ended it.
+@@ -619,24 +798,25 @@ impl Arbiter {
+     }
+ 
+     fn begin(&mut self, role: Role, at: Instant, now: Instant) -> Vec<Act> {
+-        let key: Option<HoldKey> = self
+-            .roles
+-            .0
+-            .get(&role)
+-            .and_then(|c| c.iter().next().copied());
+-        let Some(key) = key else { return Vec::new() };
++        let Some(key) = self.roles.get(&role).copied() else {
++            return Vec::new();
++        };
+         self.tapped = None;
+         let mut out = vec![Act::Down(true)];
+-        out.extend(say(self
+-            .machine
+-            .event(KeyEvent::Press { key, with: None }, at)));
++        let press = KeyEvent::Press {
++            key: seat(role),
++            with: None,
++        };
++        out.extend(say(self.machine.event(press, at)));
+         self.press = Some(Press {
+             role,
+             at,
+             repeats: None,
+             up: None,
+             spoiled: false,
+-            repeating: matches!(key, HoldKey::F(_)) || self.repeating.contains(&key),
++            chord: matches!(key, Key::Chord(_)),
++            repeating: matches!(key, Key::Alone(HoldKey::F(_)) | Key::Chord(_))
++                || self.repeating.contains(&key),
+             look: Some(at + QUIET),
+             moves: Vec::new(),
+         });
+@@ -686,7 +866,7 @@ impl Arbiter {
+             Edge::Repeat => match (&mut self.press, self.tapped) {
+                 (Some(p), _) if p.role == role && p.up.is_none() => {
+                     p.repeat(now);
+-                    self.repeating.extend(plain_key(&self.roles.0[&role]));
++                    self.repeating.extend(self.roles.get(&role));
+                     Vec::new()
+                 }
+                 // Down since then: the hold is due unless its delay is not over.
+@@ -750,8 +930,9 @@ impl Arbiter {
+             In::Roles(roles) if roles == self.roles => Vec::new(),
+             In::Roles(roles) => {
+                 let out = self.reset();
+-                self.roles = roles.clone();
+-                self.machine.set_roles(roles);
++                let seats = roles.keys().map(|r| (*r, Combo::from([seat(*r)])));
++                self.machine.set_roles(Roles(seats.collect()));
++                self.roles = roles;
+                 out
+             }
+             In::Focus => {
+@@ -981,7 +1162,7 @@ mod tests {
+         let (taken, watched) = split(&r);
+         assert_eq!(
+             taken,
+-            BTreeMap::from([(Dictate, HoldKey::F(8)), (Card, HoldKey::Pause)])
++            BTreeMap::from([(Dictate, F8), (Card, Key::Alone(HoldKey::Pause))])
+         );
+         assert_eq!(watched.keys().collect::<Vec<_>>(), [&Talk]);
+         assert_eq!(
+@@ -1001,7 +1182,14 @@ mod tests {
+         assert_eq!(v["refused"]["talk"], "the same key as dictate");
+         assert_eq!(v["detail"]["talk"]["code"], "same-key");
+         assert_eq!(v["detail"]["card"]["code"], "unsupported");
+-        for bad in ["a", "ctrl+alt+d", "f8+right-control", "escape"] {
++        for bad in [
++            "a",
++            "shift+a",
++            "f8+right-control",
++            "escape",
++            "ctrl+",
++            "ctrl+x1",
++        ] {
+             let v = answer(&roles("off", "off", bad));
+             assert_eq!(v["detail"]["dictate"]["code"], "unsupported", "{bad}");
+         }
+@@ -1023,10 +1211,55 @@ mod tests {
+ 
+     // ------------------------------------------------------- registration
+ 
++    #[test]
++    fn combinations() {
++        for (name, code, label) in [
++            ("ctrl+space", 0x0400_0020, "Ctrl+Space"),
++            ("super+space", 0x1000_0020, "Super+Space"),
++            ("ctrl+shift+space", 0x0600_0020, "Ctrl+Shift+Space"),
++            ("ctrl+alt+a", 0x0c00_0041, "Ctrl+Alt+A"),
++            (
++                "ctrl+alt+shift+super+z",
++                0x1e00_005a,
++                "Ctrl+Alt+Shift+Super+Z",
++            ),
++            ("alt+`", 0x0800_0060, "Alt+`"),
++            ("ctrl+plus", 0x0400_002b, "Ctrl+Plus"),
++            ("ctrl+f8", 0x0500_0037, "Ctrl+F8"),
++            ("alt+pagedown", 0x0900_0017, "Alt+Page Down"),
++            ("ctrl+num5", 0x2400_0035, "Ctrl+Keypad 5"),
++        ] {
++            let r = roles("off", "off", name);
++            let Ok(Wanted::Taken(key)) = &r[&Dictate] else {
++                panic!("{name}: {r:?}");
++            };
++            assert_eq!(key.qt(), Some(code), "{name}");
++            assert_eq!(key.label(), label);
++            assert_eq!(answer(&r)["detail"]["dictate"]["cost"], "taken");
++        }
++        for (bad, why) in [
++            ("shift+space", "Add Ctrl"),
++            ("ctrl+shift+1", "Shift"),
++            ("ctrl+shift+tab", "Shift"),
++            ("ctrl+shift+num1", "Shift"),
++            ("ctrl+alt+f2", "text console"),
++            ("ctrl+v", "types with Ctrl+V"),
++            ("ctrl+f13", "by name"),
++            ("ctrl+escape", "by name"),
++        ] {
++            let r = roles("off", "off", bad);
++            let e = r[&Dictate].as_ref().unwrap_err();
++            assert_eq!(e.code, Some(Code::Unsupported), "{bad}");
++            assert!(e.why.contains(why), "{bad}: {}", e.why);
++        }
++        let v = answer(&roles("ctrl+space", "off", "ctrl+space"));
++        assert_eq!(v["refused"]["talk"], "the same key as dictate");
++    }
++
+     #[derive(Default)]
+     struct Fake {
+-        registered: RefCell<BTreeMap<Role, HoldKey>>,
+-        users: RefCell<BTreeMap<HoldKey, String>>,
++        registered: RefCell<BTreeMap<Role, Key>>,
++        users: RefCell<BTreeMap<Key, String>>,
+         /// Users that let a key go and came back after we took it.
+         back: RefCell<BTreeMap<Role, String>>,
+         down: Cell<bool>,
+@@ -1043,7 +1276,7 @@ mod tests {
+     }
+ 
+     impl Shortcuts for &Fake {
+-        fn take(&self, role: Role, key: HoldKey) -> Result<Taken> {
++        fn take(&self, role: Role, key: Key) -> Result<Taken> {
+             if let Some(owner) = self.users.borrow().get(&key) {
+                 return Ok(Taken::Owned(owner.clone()));
+             }
+@@ -1069,8 +1302,8 @@ mod tests {
+         }
+     }
+ 
+-    const F8: HoldKey = HoldKey::F(8);
+-    const F9: HoldKey = HoldKey::F(9);
++    const F8: Key = Key::Alone(HoldKey::F(8));
++    const F9: Key = Key::Alone(HoldKey::F(9));
+ 
+     #[test]
+     fn a_key_of_somebody_else_names_its_owner_and_is_tried_again() {
+@@ -1086,7 +1319,7 @@ mod tests {
+             refused[&Card].why,
+             "F9 is already used by KWin: Present Windows"
+         );
+-        assert_eq!(s.serves().0.keys().collect::<Vec<_>>(), [&Dictate]);
++        assert_eq!(s.serves().keys().collect::<Vec<_>>(), [&Dictate]);
+         assert_eq!(*kga.registered.borrow(), BTreeMap::from([(Dictate, F8)]));
+         kga.users.borrow_mut().clear();
+         s.set(want.clone());
+@@ -1156,7 +1389,7 @@ mod tests {
+         kga.down.set(false);
+         s.retry_at = None;
+         s.retry();
+-        assert!(s.serves().0.contains_key(&Dictate));
++        assert!(s.serves().contains_key(&Dictate));
+         assert_eq!(*kga.registered.borrow(), BTreeMap::from([(Dictate, F8)]));
+         // kglobalaccel came back empty.
+         kga.registered.borrow_mut().clear();
+@@ -1174,7 +1407,7 @@ mod tests {
+         kga.down.set(true);
+         s.set(BTreeMap::from([(Dictate, F9)]));
+         assert!(s.refusals().contains_key(&Dictate));
+-        assert!(s.serves().0.is_empty());
++        assert!(s.serves().is_empty());
+         // Meanwhile somebody else took it: known with the retry.
+         kga.down.set(false);
+         let owner = "KWin: Present Windows".to_owned();
+@@ -1198,10 +1431,7 @@ mod tests {
+         s.set(BTreeMap::from([(Dictate, F8)]));
+         s.suspend(true).unwrap();
+         assert!(kga.registered.borrow().is_empty());
+-        assert!(
+-            s.serves().0.contains_key(&Dictate),
+-            "it is still the role's"
+-        );
++        assert!(s.serves().contains_key(&Dictate), "it is still the role's");
+         // Looked at again meanwhile: they stay lent.
+         s.set(BTreeMap::from([(Dictate, F8)]));
+         assert!(kga.registered.borrow().is_empty() && s.refusals().is_empty());
+@@ -1223,9 +1453,8 @@ mod tests {
+ 
+     fn arbiter_of(own_release: bool) -> Arbiter {
+         let mut a = Arbiter::new(own_release);
+-        let combo = |k| Combo::from([k]);
+-        let roles = BTreeMap::from([(Dictate, combo(F8)), (Card, combo(F9))]);
+-        a.handle(In::Roles(Roles(roles)), Instant::now());
++        let roles = BTreeMap::from([(Dictate, F8), (Card, F9)]);
++        a.handle(In::Roles(roles), Instant::now());
+         a
+     }
+ 
+@@ -1310,6 +1539,41 @@ mod tests {
+         In::Watcher(json!({"ev": "hold", "key": role, "down": down}))
+     }
+ 
++    /// Ctrl+Space: Ctrl came up first, so the signals stop while Space is held.
++    #[test]
++    fn a_silent_combination_was_let_go() {
++        let begin = || {
++            let mut a = arbiter();
++            let (ctrl_space, _) = split(&roles("off", "off", "ctrl+space"));
++            a.handle(In::Roles(ctrl_space), Instant::now());
++            a
++        };
++        let held = list(&[(0, "taken true"), (400, "dictate true")]);
++        let s = script(vec![
++            vec![(0, key(Down)), (2500, key(Up))],
++            repeats(600, 1500),
++        ]);
++        let got = play(&mut begin(), s);
++        assert_eq!(got[..2], held);
++        assert_eq!(
++            got[2..],
++            list(&[(2520, "dictate false"), (2520, "taken false")])
++        );
++        // The release never comes.
++        let got = play(
++            &mut begin(),
++            script(vec![vec![(0, key(Down))], repeats(600, 1500)]),
++        );
++        let said: Vec<&str> = got.iter().map(|(_, s)| s.as_str()).collect();
++        assert_eq!(said[2..], ["dictate false", "taken false"]);
++        // A letter that the watcher saw cancels.
++        let got = play(
++            &mut begin(),
++            vec![(0, key(Down)), (900, In::Other), (1200, key(Up))],
++        );
++        assert_eq!(got[2], (900, "stray".to_owned()));
++    }
++
+     #[test]
+     fn hold_and_tap() {
+         let mut a = arbiter();
+@@ -1501,8 +1765,8 @@ mod tests {
+         whole(&mut a, held(), None, 0..0);
+         // A layout in which this key does not repeat.
+         let mut pause = arbiter();
+-        let roles = BTreeMap::from([(Dictate, Combo::from([HoldKey::Pause]))]);
+-        pause.handle(In::Roles(Roles(roles)), Instant::now());
++        let roles = BTreeMap::from([(Dictate, Key::Alone(HoldKey::Pause))]);
++        pause.handle(In::Roles(roles), Instant::now());
+         whole(&mut pause, held(), KEYBOARD, 0..0);
+         // It does: from then on the silence counts from the start.
+         let s = script(vec![
+@@ -1708,7 +1972,7 @@ mod tests {
+             ]) == play(&mut arbiter(), vec![(0, key(Down)), (700, end)])
+         };
+         assert!(ends(In::Reset));
+-        assert!(ends(In::Roles(Roles::default())));
++        assert!(ends(In::Roles(BTreeMap::new())));
+         assert!(ends(In::End));
+         // The same roles again: it goes on.
+         let same = In::Roles(a.roles.clone());
+@@ -1730,10 +1994,7 @@ mod tests {
+         h.tx().send(In::Link(Box::new(move |on| {
+             let _ = told.send(on);
+         })));
+-        h.tx().send(In::Roles(Roles(BTreeMap::from([(
+-            Card,
+-            Combo::from([F9]),
+-        )]))));
++        h.tx().send(In::Roles(BTreeMap::from([(Card, F9)])));
+         h.tx().send(In::Key(Card, Down));
+         let v = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+         assert_eq!((&v["key"], &v["down"]), (&json!("card"), &json!(true)));
+diff --git a/src/quick_write/mod.rs b/src/quick_write/mod.rs
+index 29bb006..0d13566 100644
+--- a/src/quick_write/mod.rs
++++ b/src/quick_write/mod.rs
+@@ -647,16 +647,16 @@ fn caps(f: &Facts) -> Caps {
+         classes.extend(["right-modifier", "left-modifier", "modifier-pair"].map(|c| (c, "shared")));
+     }
+     if f.swallow {
+-        classes.push(("function", "taken"));
++        classes.extend([("function", "taken"), ("chord", "taken")]);
+     }
+     let mut notes: Vec<&str> = Vec::new();
+     let mut setup: Vec<Setup> = Vec::new();
+     if f.taken && f.letter_ends {
+-        notes.push("Typing a letter while you hold a function key ends Quick write there instead of cancelling it.");
++        notes.push("Typing a letter while you hold a function key or a combination ends Quick write there instead of cancelling it.");
+     }
+     if f.taken {
+         // KWin reports neither the key nor its release there (see `hold_keys`).
+-        notes.push("While a virtual machine or remote desktop window has the keyboard, a held function key may count as released.");
++        notes.push("While a virtual machine or remote desktop window has the keyboard, a held function key or combination may count as released.");
+     }
+     if !f.wants_modifier {
+         // Nothing that the watcher could or could not see matters.
+@@ -888,7 +888,7 @@ impl App {
+             lease: self.lease,
+             swallow: self.has_kga,
+             lock: self.lock.load(Ordering::SeqCst),
+-            taken: !self.shortcuts.serves().0.is_empty(),
++            taken: !self.shortcuts.serves().is_empty(),
+             wants_modifier: self.keys.as_ref().is_none_or(Keys::want_modifier),
+             ..key_facts(self.watcher.as_ref(), self.paster.access())
+         }
+diff --git a/src/quick_write/swallow.rs b/src/quick_write/swallow.rs
+index 7bf66cd..b062aa2 100644
+--- a/src/quick_write/swallow.rs
++++ b/src/quick_write/swallow.rs
+@@ -76,14 +76,26 @@ pub fn component(app_id: &str) -> String {
+ const CTRL: i32 = 0x0400_0000;
+ const SHIFT: i32 = 0x0200_0000;
+ const ALT: i32 = 0x0800_0000;
++const META: i32 = 0x1000_0000;
+ 
+ /// The key together with the hold keys that can still be down: Escape cancels
+ /// a running dictation, and Ctrl+Escape would do something else in the app.
+ fn with_hold_keys(k: SwallowKey) -> Vec<i32> {
+     match k {
+-        SwallowKey::Escape => [CTRL, SHIFT, CTRL | SHIFT, ALT]
+-            .map(|m| m | qt_key(k))
+-            .to_vec(),
++        SwallowKey::Escape => [
++            CTRL,
++            SHIFT,
++            CTRL | SHIFT,
++            ALT,
++            // Of combinations.
++            META,
++            CTRL | ALT,
++            META | SHIFT,
++            META | CTRL,
++            META | ALT,
++        ]
++        .map(|m| m | qt_key(k))
++        .to_vec(),
+         _ => Vec::new(),
+     }
+ }
+-- 
+2.56.1
+
