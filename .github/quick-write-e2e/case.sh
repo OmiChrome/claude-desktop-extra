@@ -19,6 +19,7 @@ case $SC in
   chord-talk) field; export QWKEYS='{"talk":"ctrl+shift+space","card":"ctrl+alt+a"}'; K="+29 +42 +57 wait:0.9 -57 -42 -29 wait:0.6 97:1.7";;
   chord-escape) field; export QWKEYS='{"dictate":"ctrl+space"}'; K="+29 +57 wait:1.2 +1 -1 wait:0.5 -57 -29";;
   chord-super-escape) field; export QWKEYS='{"dictate":"super+space"}'; K="+125 +57 wait:1.2 +1 -1 wait:0.5 -57 -125";;
+  chord-escapes) export QWKEYS='{"dictate":"ctrl+space"}' MS=50000 TO=56; K=""; for i in $(seq 12); do K="$K +29 +57 wait:$(( i % 3 + 1 )).$(( i % 7 )) +1 -1 wait:0.3 -57 -29 wait:0.6"; done;;
   chord-letter) field; export QWKEYS='{"dictate":"ctrl+space"}'; K="+29 +57 wait:1.2 +48 -48 wait:0.5 -57 -29";;
   chord-live) field; export SETKEY='{"dictate":"ctrl+space"}'; K="+29 +57 wait:1.7 -57 -29";;
   chord-taken) field; export QWKEYS='{"dictate":"ctrl+space"}'; K="97:0.1"
@@ -29,6 +30,6 @@ esac
 (sleep 2.5; python3 fakekey.py $K) &
 # opt-in: the screenshot takes the virtual KWin down on a runner without a GPU
 [ -n "$SHOT" ] && (sleep 4.9; timeout 4 spectacle -b -n -f -o "$OUT/bar.png" >/dev/null 2>&1) &
-MS=8500 timeout 14 $ELECTRON . --no-sandbox --disable-gpu --ozone-platform=wayland --user-data-dir="$HOME/ud" 2>&1 | grep -v 'ERROR:' > "$OUT/$SC.log"
+MS=${MS:-8500} timeout ${TO:-14} $ELECTRON . --no-sandbox --disable-gpu --ozone-platform=wayland --user-data-dir="$HOME/ud" 2>&1 | grep -v 'ERROR:' > "$OUT/$SC.log"
 echo "clip: $(timeout 2 wl-paste -n)" >> "$OUT/$SC.log"; sleep 2.2; tail -1 "$F" >> "$OUT/$SC.log"; echo "copied $(grep -c '"outcome":"copied"' "$OUT/$SC.log") cancelled $(grep -c '"outcome":"cancelled"' "$OUT/$SC.log")" >> "$OUT/$SC.log"
 busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel globalShortcutsByKey '(ai)(i)' 4 67108896 0 0 0 0 | sed 's/^/owner of Ctrl+Space: /' >> "$OUT/$SC.log"

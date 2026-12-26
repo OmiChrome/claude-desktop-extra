@@ -119,6 +119,7 @@ jobs:
           - { sc: chord-talk, want: 'hold tell false' }
           - { sc: chord-escape, want: '^copied 0 cancelled 1' }
           - { sc: chord-super-escape, want: '^copied 0 cancelled 1' }
+          - { sc: chord-escapes, want: '^copied 0 cancelled 12$' }
           - { sc: chord-letter, want: '^copied 0 cancelled 1' }
           - { sc: chord-live, want: '^copied 1 ' }
           - { sc: chord-taken, want: 'already used by Other' }
@@ -136,10 +137,10 @@ jobs:
           eval "$(python3 -I .github/quick-write-e2e/prepare.py "$RES/app.asar" "$RES/app.asar.unpacked" "$REPO/.github/quick-write-e2e")"
           (cd e && echo '{}' > package.json && npm i electron@45 >/dev/null 2>&1; npx install-electron >/dev/null 2>&1 || true)
           export ELECTRON=$PWD/e/node_modules/electron/dist/electron; chmod -R a+rwX "$PWD"
-          useradd -m t; runuser -u t -- env LIMIT=60 KL=40 bash .github/quick-write-e2e/session.sh "$REPO/.github/quick-write-e2e/case.sh" || true
+          useradd -m t; runuser -u t -- env LIMIT=90 KL=40 bash .github/quick-write-e2e/session.sh "$REPO/.github/quick-write-e2e/case.sh" || true
           cat "$OUT/$SC.log"
           grep -qE -- '${{ matrix.want }}' "$OUT/$SC.log"
-          grep -qE "(FINAL|text) ''" "$OUT/$SC.log"
+          [ "$SC" = chord-escapes ] || grep -qE "(FINAL|text) ''" "$OUT/$SC.log"
           [ "$SC" = chord-taken ] || grep -q 'owner of Ctrl+Space: a(ssssssaiai) 0' "$OUT/$SC.log"
           if grep -q 'Broken pipe' "$OUT/$SC.log"; then echo '::error::KWin died'; exit 1; fi
       - uses: actions/upload-artifact@v7
